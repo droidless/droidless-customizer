@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Droidless Feature Customizer</title>
+  <style>
+    :root {
+      --bg: #11100e;
+      --panel: #191814;
+      --panel-2: #201e19;
+      --line: #353129;
+      --line-strong: #504a3e;
+      --text: #ece8dd;
+      --muted: #aaa393;
+      --accent: #e59b4a;
+      --accent-ink: #21170c;
+      --good: #a9c779;
+      --warn: #e7c76e;
+      --bad: #e78372;
+      --radius: 8px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Georgia, "Times New Roman", serif;
+      line-height: 1.45;
+    }
+    button, input { font: inherit; }
+    button, a.export { -webkit-tap-highlight-color: transparent; }
+    .shell { width: min(1260px, calc(100% - 32px)); margin: 0 auto; padding: 30px 0 80px; }
+    .topbar {
+      display: flex; justify-content: space-between; gap: 24px; align-items: end;
+      border-bottom: 1px solid var(--line); padding-bottom: 22px;
+    }
+    h1 { margin: 0 0 7px; font-size: clamp(30px, 4vw, 46px); font-weight: 500; letter-spacing: -0.035em; }
+    .sub { color: var(--muted); margin: 0; max-width: 720px; font-size: 15px; }
+    .live {
+      flex: none; color: var(--good); font: 12px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace;
+      border: 1px solid var(--line); padding: 8px 10px; border-radius: 999px;
+    }
+    .controls { display: grid; grid-template-columns: 1fr auto; gap: 12px; margin: 22px 0 12px; }
+    #search {
+      width: 100%; min-height: 46px; border: 1px solid var(--line-strong); border-radius: var(--radius);
+      background: var(--panel); color: var(--text); padding: 0 14px;
+    }
+    #search::placeholder { color: #888174; }
+    #search:focus-visible, button:focus-visible, input:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 2px;
+    }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn, .preset, a.export {
+      display: inline-flex; align-items: center; justify-content: center; min-height: 42px;
+      border: 1px solid var(--line-strong); border-radius: var(--radius);
+      background: var(--panel-2); color: var(--text); padding: 0 14px 0 14px;
+      cursor: pointer; text-decoration: none; white-space: nowrap;
+    }
+    .btn:hover, .preset:hover, a.export:hover { border-color: var(--accent); }
+    .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+    .btn:disabled, button:disabled { opacity: .45; cursor: not-allowed; }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding: 5px 0 9px; scrollbar-width: thin; }
+    .tab {
+      border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
+      cursor: pointer; padding: 10px 11px; white-space: nowrap; min-height: 42px;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .statusline {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px;
+      margin: 8px 0 16px; color: var(--muted); font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .statusline strong { color: var(--text); font-weight: 400; }
+    .statusline .count-keep { color: var(--good); }
+    .statusline .count-remove { color: var(--bad); }
+    .actionbar { margin-left: auto; display: flex; gap: 8px; }
+    .list { border-top: 1px solid var(--line); }
+    .section-head {
+      display: flex; justify-content: space-between; gap: 12px; align-items: baseline;
+      margin: 27px 0 8px; padding-bottom: 7px; border-bottom: 1px solid var(--line);
+    }
+    .section-head h2 { margin: 0; font-size: 17px; font-weight: 500; letter-spacing: .01em; }
+    .section-head span { color: var(--muted); font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .feature {
+      display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+      padding: 14px 2px; border-bottom: 1px solid var(--line);
+    }
+    .feature:hover { background: rgba(229, 155, 74, .035); }
+    .feature input[type="checkbox"] {
+      appearance: none; -webkit-appearance: none; width: 23px; height: 23px; margin: 2px 0 0;
+      border: 1px solid var(--line-strong); border-radius: 5px; background: var(--panel);
+      cursor: pointer; position: relative;
+    }
+    .feature input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+    .feature input[type="checkbox"]:checked::after {
+      content: ""; position: absolute; width: 10px; height: 6px; left: 5px; top: 5px;
+      border-left: 2px solid var(--accent-ink); border-bottom: 2px solid var(--accent-ink);
+      transform: rotate(-45deg);
+    }
+    .feature input[type="checkbox"]:disabled { cursor: default; background: #494336; border-color: #494336; }
+    .feature input[type="checkbox"]:disabled:checked { background: #77603d; border-color: #77603d; }
+    .feature-body { min-width: 0; }
+    .feature-name { display: block; font-size: 17px; font-weight: 500; cursor: pointer; }
+    .feature-id { color: var(--muted); font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; margin-left: 7px; }
+    .feature-desc { color: var(--muted); margin: 5px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+    .badges { display: flex; gap: 5px; justify-content: flex-end; flex-wrap: wrap; max-width: 150px; }
+    .badge {
+      border: 1px solid var(--line); border-radius: 999px; padding: 2px 7px;
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap;
+    }
+    .badge.safe { color: var(--good); }
+    .badge.optional { color: var(--warn); }
+    .badge.boot { color: var(--bad); }
+    .empty { padding: 40px 0; color: var(--muted); }
+    #result { margin-top: 25px; border-top: 1px solid var(--line); padding-top: 18px; }
+    #result h2 { margin: 0 0 8px; font-size: 20px; font-weight: 500; }
+    #result p { color: var(--muted); margin: 5px 0; }
+    .changed { color: var(--good); }
+    .error { color: var(--bad); }
+    details { margin: 10px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+    summary { cursor: pointer; padding: 10px 12px; }
+    pre {
+      margin: 0; padding: 12px; border-top: 1px solid var(--line); overflow: auto;
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; color: #d0c9b9;
+    }
+    .add { color: var(--good); }
+    .del { color: var(--bad); }
+    .footer { color: #827b6e; margin-top: 34px; font-size: 12px; }
+    @media (max-width: 760px) {
+      .shell { width: min(100% - 20px, 1260px); padding-top: 20px; }
+      .topbar { align-items: start; flex-direction: column; gap: 12px; }
+      .controls { grid-template-columns: 1fr; }
+      .presets { justify-content: flex-start; }
+      .feature { grid-template-columns: 34px minmax(0, 1fr); gap: 9px; }
+      .badges { grid-column: 2; justify-content: flex-start; max-width: none; }
+      .actionbar { margin-left: 0; width: 100%; }
+      .actionbar .btn { flex: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div>
+      <h1>Droidless Customizer</h1>
+      <p class="sub">Keep or remove real Android functions, including Screen Saver (BasicDreams / PhotoTable). Checked means keep; unchecked means remove. Boot-critical services stay protected.</p>
+    </div>
+    <div class="live">● LIVE · 0.0.0.0:8090</div>
+  </header>
+
+  <div class="controls">
+    <input id="search" type="search" placeholder="Search functions, packages, categories..." aria-label="Search functions">
+    <div class="presets" aria-label="Presets">
+      <button class="preset" data-preset="current">Current Droidless</button>
+      <button class="preset" data-preset="minimal">Ultra-Minimal</button>
+      <button class="preset" data-preset="balanced">Balanced</button>
+    </div>
+  </div>
+
+  <nav class="tabs" id="tabs" aria-label="Feature categories"></nav>
+
+  <div class="statusline">
+    <span>Keep <strong class="count-keep" id="keep-count">0</strong></span>
+    <span>Remove <strong class="count-remove" id="remove-count">0</strong></span>
+    <span id="visible-count"></span>
+    <div class="actionbar">
+      <a class="export" id="export" href="/api/export">Export Config</a>
+      <button class="btn primary" id="apply">Apply Changes</button>
+    </div>
+  </div>
+
+  <div class="list" id="features"></div>
+  <div class="empty" id="empty" hidden>No functions match this filter.</div>
+
+  <section id="result" hidden aria-live="polite"></section>
+  <p class="footer">The checkbox is authoritative: checked keeps the feature in Droidless; unchecked removes it. Apply writes delimited managed blocks and leaves the rest of the build files intact.</p>
+</main>
+
+<script>
+(() => {
+  const state = {
+    features: [],
+    baseline: new Map(),
+    category: "All",
+    query: "",
+    busy: false,
+  };
+  const tabs = ["All", "UI & Display", "System Apps", "Connectivity", "Power & Performance", "Privacy & Security", "System Services"];
+  const $ = (id) => document.getElementById(id);
+  const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+
+  function labelFor(feature) {
+    return feature.checked ? "Keep" : "Remove";
+  }
+
+  function keepChoice(feature) {
+    return Boolean(feature.checked);
+  }
+
+  function renderTabs() {
+    $("tabs").innerHTML = tabs.map((tab) => {
+      const count = tab === "All" ? state.features.length : state.features.filter((f) => f.category === tab).length;
+      return `<button class="tab ${state.category === tab ? "active" : ""}" data-cat="${esc(tab)}">${esc(tab)} <span style="opacity:.58">${count}</span></button>`;
+    }).join("");
+  }
+
+  function matches(feature) {
+    if (state.category !== "All" && feature.category !== state.category) return false;
+    if (!state.query) return true;
+    const haystack = [feature.id, feature.name, feature.description, feature.category, feature.safety, ...(feature.packages || [])].join(" ").toLowerCase();
+    return haystack.includes(state.query);
+  }
+
+  function renderFeatures() {
+    const list = $("features");
+    const rows = state.features.filter(matches);
+    const keep = state.features.filter((f) => f.checked).length;
+    $("keep-count").textContent = keep;
+    $("remove-count").textContent = state.features.length - keep;
+    $("visible-count").textContent = `${rows.length} visible`;
+    $("empty").hidden = rows.length !== 0;
+    if (!rows.length) {
+      list.innerHTML = "";
+      return;
+    }
+    const groups = new Map();
+    for (const feature of rows) {
+      if (!groups.has(feature.category)) groups.set(feature.category, []);
+      groups.get(feature.category).push(feature);
+    }
+    let html = "";
+    for (const [category, items] of groups) {
+      html += `<section aria-labelledby="cat-${esc(category)}"><div class="section-head"><h2 id="cat-${esc(category)}">${esc(category)}</h2><span>${items.length} functions</span></div>`;
+      for (const f of items) {
+        const locked = f.safety === "Boot-critical";
+        const badge = locked ? "boot" : (f.safety === "Safe" ? "safe" : "optional");
+        const pkgNote = (f.packages && f.packages.length) ? ` · Packages: ${f.packages.join(", ")}` : "";
+        html += `<div class="feature" data-id="${esc(f.id)}">
+          <input type="checkbox" id="cb-${esc(f.id)}" ${f.checked ? "checked" : ""} ${locked ? "disabled" : ""} aria-label="${esc(labelFor(f) + " " + f.name)}" aria-describedby="desc-${esc(f.id)}">
+          <div class="feature-body">
+            <label class="feature-name" for="cb-${esc(f.id)}">${esc(f.name)}</label><span class="feature-id">${esc(f.id)}</span>
+            <p class="feature-desc" id="desc-${esc(f.id)}">${esc(f.description)}${esc(pkgNote)}</p>
+          </div>
+          <div class="badges"><span class="badge ${badge}">${esc(f.safety)}</span><span class="badge">${locked ? "Locked Keep" : labelFor(f)}</span></div>
+        </div>`;
+      }
+      html += "</section>";
+    }
+    list.innerHTML = html;
+  }
+
+  async function loadFeatures(showResult = false) {
+    const response = await fetch("/api/features", { cache: "no-store" });
+    if (!response.ok) throw new Error(`features request failed: ${response.status}`);
+    const data = await response.json();
+    state.features = data.map((item) => ({
+      ...item,
+      // retain is the backend's config-derived Keep state; checked is the
+      // legacy control value, so the UI deliberately uses retain here.
+      checked: Boolean(item.retain),
+    }));
+    if (!state.baseline.size) {
+      for (const item of state.features) state.baseline.set(item.id, Boolean(item.retain));
+    }
+    renderTabs();
+    renderFeatures();
+    if (showResult) {
+      const result = $("result");
+      result.hidden = false;
+      result.innerHTML = `<h2>Loaded current firmware state</h2><p>${state.features.length} functions read from Droidless build files.</p>`;
+    }
+  }
+
+  function setAllKeep(predicate) {
+    for (const f of state.features) {
+      if (f.safety === "Boot-critical") {
+        f.checked = true;
+      } else {
+        f.checked = Boolean(predicate(f));
+      }
+    }
+    renderFeatures();
+  }
+
+  function showError(error) {
+    const result = $("result");
+    result.hidden = false;
+    result.innerHTML = `<h2 class="error">Request failed</h2><p class="error">${esc(error.message || error)}</p>`;
+  }
+
+  async function applyChanges() {
+    if (state.busy) return;
+    state.busy = true;
+    const button = $("apply");
+    button.disabled = true;
+    button.textContent = "Applying...";
+    try {
+      const payload = state.features.map((f) => ({
+        id: f.id,
+        name: f.name,
+        description: f.description,
+        category: f.category,
+        safety: f.safety,
+        packages: f.packages,
+        checked: f.checked,
+        keep: f.safety === "Boot-critical" ? true : Boolean(f.checked),
+      }));
+      const response = await fetch("/api/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok || result.error) {
+        throw new Error(result.error || `apply failed: ${response.status}`);
+      }
+      const resultBox = $("result");
+      resultBox.hidden = false;
+      resultBox.innerHTML = `<h2>${result.changed ? "Changes applied" : "No changes needed"}</h2>
+        <p>Keep <strong>${result.summary.keep}</strong> · Remove <strong>${result.summary.remove}</strong> · Files changed: <strong>${esc((result.changed_files || []).join(", ") || "none")}</strong></p>
+        <p>Selections persisted to <code>selections.json</code>. Build files were updated through managed blocks.</p>`;
+      for (const [name, config] of Object.entries(result.configs || {})) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = `${name} ${config.changed ? "· changed" : "· unchanged"}`;
+        const pre = document.createElement("pre");
+        pre.textContent = config.diff || "No diff.";
+        // colorize only for display, never inject raw text
+        details.appendChild(summary);
+        details.appendChild(pre);
+        resultBox.appendChild(details);
+      }
+      for (const group of resultBox.querySelectorAll("pre")) {
+        const text = group.textContent;
+        if (!text || text === "No diff.") continue;
+        group.textContent = "";
+        for (const line of text.split("\n")) {
+          const span = document.createElement("span");
+          span.className = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+          span.textContent = line + (line === text.split("\n").at(-1) ? "" : "\n");
+          group.appendChild(span);
+        }
+      }
+      await loadFeatures();
+    } catch (error) {
+      showError(error);
+    } finally {
+      state.busy = false;
+      button.disabled = false;
+      button.textContent = "Apply Changes";
+    }
+  }
+
+  async function exportConfig() {
+    try {
+      const response = await fetch("/api/export", { cache: "no-store" });
+      if (!response.ok) throw new Error(`export failed: ${response.status}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "droidless-export.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  $("search").addEventListener("input", (event) => {
+    state.query = event.target.value.trim().toLowerCase();
+    renderFeatures();
+  });
+  $("tabs").addEventListener("click", (event) => {
+    const button = event.target.closest(".tab");
+    if (!button) return;
+    state.category = button.dataset.cat;
+    renderTabs();
+    renderFeatures();
+  });
+  $("features").addEventListener("change", (event) => {
+    const input = event.target;
+    if (!input || input.type !== "checkbox") return;
+    const row = input.closest(".feature");
+    const feature = state.features.find((f) => f.id === row.dataset.id);
+    if (!feature) return;
+    if (feature.safety === "Boot-critical") {
+      input.checked = true;
+      return;
+    }
+    feature.checked = input.checked;
+    renderFeatures();
+  });
+  document.querySelectorAll(".preset").forEach((button) => {
+    button.addEventListener("click", () => {
+      const mode = button.dataset.preset;
+      if (mode === "current") {
+        for (const f of state.features) f.checked = Boolean(state.baseline.get(f.id));
+        renderFeatures();
+      } else if (mode === "minimal") {
+        setAllKeep((f) => f.safety === "Boot-critical");
+      } else if (mode === "balanced") {
+        setAllKeep((f) => f.safety === "Boot-critical" || f.safety === "Safe");
+      }
+    });
+  });
+  $("apply").addEventListener("click", applyChanges);
+  $("export").addEventListener("click", (event) => {
+    event.preventDefault();
+    exportConfig();
+  });
+
+  loadFeatures().catch(showError);
+})();
+</script>
+</body>
+</html>
