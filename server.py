@@ -38,7 +38,7 @@ class ValidationError(ValueError):
 
 def _feat(identifier, name, description, category, safety, packages=(), prop=None,
           prop_group="PRODUCT_PRODUCT_PROPERTIES", xml=(), invert_api=False,
-          default_keep=True):
+          default_keep=True, prop_on="true", prop_off="false"):
     if category not in CATEGORIES:
         raise ValueError(f"unknown category: {category}")
     return {
@@ -53,6 +53,8 @@ def _feat(identifier, name, description, category, safety, packages=(), prop=Non
         "_xml": tuple(xml),
         "_invert_api": invert_api,
         "_default_keep": default_keep,
+        "_prop_on": prop_on,
+        "_prop_off": prop_off,
     }
 
 
@@ -362,6 +364,31 @@ CATALOG = [
     _feat("cuttlefish-satellite", "Satellite Telephony App",
           "Cuttlefish satellite telephony probe app. Impact: starts a process at boot; phone module stays required. Controls package com.google.android.telephony.satellite.",
           "Connectivity", "Safe", packages=("com.google.android.telephony.satellite",)),
+    # Round 7: profiler / provisioning / dialog bloat from the Round-6 audit.
+    _feat("simpleperf", "SimplePerf Profiler",
+          "simpleperf CLI and its app_runner helper (shell_and_utilities_system). Impact: ~2.6 MB in /system/bin plus a perf event collector; no profiler consumer on a debloated ROM. Controls modules simpleperf and simpleperf_app_runner.",
+          "System Services", "Safe",
+          packages=("simpleperf", "simpleperf_app_runner")),
+    _feat("devicelock-controller", "Device Lock Controller",
+          "Carrier device-lock controller app. Impact: a boot-time priv-app with no carrier lock / DPC backend. Controls module DeviceLockController.",
+          "System Services", "Safe", packages=("DeviceLockController",)),
+    _feat("remote-key-provisioning", "Remote Key Provisioning",
+          "RemoteKeyProvisioning app (rkpdapp) and its AIDL service. Impact: a boot-time system-server jar and priv-app with no key provisioning server. Controls module rkpdapp.",
+          "System Services", "Safe", packages=("rkpdapp",)),
+    _feat("wifi-dialog", "Wi-Fi Dialog",
+          "Wi-Fi captive-portal / suggestion dialog app. Impact: an app process for a radio that is disabled in this launch config (wifi.dialog). Controls module WifiDialog.",
+          "Connectivity", "Safe", packages=("WifiDialog",)),
+    _feat("dynamic-system", "Dynamic System Updates",
+          "DynamicSystemInstallationService — installs GSIs into a dynamic partition. Impact: a system priv-app that never runs without an OTA/GSI channel. Controls module DynamicSystemInstallationService.",
+          "System Services", "Safe", packages=("DynamicSystemInstallationService",)),
+    _feat("cts-shim", "CTS Shim Packages",
+          "CtsShimPrebuilt / CtsShimPrivPrebuilt test APKs from the CTS shim apex. Impact: two do-nothing packages and the shim apex in /system/apex. Controls modules CtsShimPrebuilt and CtsShimPrivPrebuilt.",
+          "System Services", "Safe", packages=("CtsShimPrebuilt", "CtsShimPrivPrebuilt")),
+    _feat("telemetry-hardening", "Telemetry & Tracing Hardening",
+          "Stops statsd, perfetto tracing stack, tombstone transmit and the serial logcat forwarder at late_start, and pins the tracing props off. Impact: removes the highest idle CPU consumers on the guest. Controls props persist.traced.enable, persist.traced_perf.enable, ro.statsd.enable.",
+          "Privacy & Security", "Safe",
+          prop="persist.traced.enable", prop_group="PRODUCT_PROPERTY_OVERRIDES",
+          prop_on="0", prop_off="1"),
     # System Services
     _feat("vm-launcher", "Virtual Machine Launcher",
           "Microdroid virtual-machine launcher. Impact: virtualization RAM and CPU. Controls package VmLauncherApp.",
@@ -456,6 +483,8 @@ class Customizer:
             raw = match.group(2).strip().lower()
             if raw in ("true", "false"):
                 values[match.group(1)] = raw == "true"
+            elif raw in ("1", "0"):
+                values[match.group(1)] = raw == "1"
         return values
 
     @staticmethod
@@ -648,7 +677,8 @@ class Customizer:
             desired = bool(item["keep"]) if "keep" in item else bool(item["checked"])
             old_value = values.get(key, bool(feature["_default_keep"]))
             if desired != old_value:
-                groups.setdefault(feature["_prop_group"], []).append((key, desired))
+                groups.setdefault(feature["_prop_group"], []).append(
+                    (key, feature["_prop_on"] if desired else feature["_prop_off"]))
         if not groups:
             return base
         lines = [BEGIN_PROPS]
@@ -656,7 +686,8 @@ class Customizer:
             lines.append(f"{group} += \\")
             for index, (key, value) in enumerate(entries):
                 suffix = " \\" if index < len(entries) - 1 else ""
-                lines.append(f"    {key}={'true' if value else 'false'}{suffix}")
+                text = ("true" if value else "false") if isinstance(value, bool) else str(value)
+                lines.append(f"    {key}={text}{suffix}")
         lines.append(END_PROPS)
         block = "\n".join(lines) + "\n"
         return base + "\n" + block
