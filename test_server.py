@@ -147,6 +147,14 @@ class CustomizerTests(unittest.TestCase):
             self.assertTrue(ids[identifier]["retain"])
             self.assertEqual(ids[identifier]["safety"], "Safe")
 
+    def test_round10_automatic_settings_and_namespace_features(self):
+        features = self.app.features()
+        ids = {f["id"]: f for f in features}
+        for identifier in ("idle-settings-hardening", "product-prop-namespace"):
+            self.assertIn(identifier, ids)
+            self.assertTrue(ids[identifier]["retain"])
+            self.assertEqual(ids[identifier]["safety"], "Safe")
+
     def _selections(self):
         return [{k: f[k] for k in ("id", "name", "description", "category", "safety", "checked")} for f in self.app.features()]
 

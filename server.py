@@ -404,8 +404,10 @@ CATALOG = [
           "Emits the ro.droidless.* diagnostics through PRODUCT_PRODUCT_PROPERTIES (/product/etc/build.prop) instead of PRODUCT_PROPERTY_OVERRIDES (/vendor/build.prop). init parses /vendor/build.prop under the vendor context and SELinux rejects system-owned ro.* keys there, so the props read empty for rounds 6-8. Impact: getprop ro.droidless.round now returns the round number.",
           "System Services", "Safe",
           prop="ro.droidless.round", prop_group="PRODUCT_PRODUCT_PROPERTIES"),
-    _feat("idle-settings-hardening", "Idle / Wakelock Settings Hardening",
-          "Applies Settings.Global/Secure idle keys at boot_completed: auto_time/auto_time_zone off, wifi_wakeup/ble_scan off, network_avoid_bad_wifi off, low_power_trigger_level=0, bugreport_in_power_menu off, screensaver off, animation scales 0.5. Impact: fewer background wakeups and lower GPU cost. Controls the round-8 block in /system/bin/init_droidless_settings.sh.",
+    # Round 10: Settings.Global defaults are applied automatically by a
+    # boot-completed oneshot service; this is intentionally not a package trim.
+    _feat("idle-settings-hardening", "Automatic Doze / Privacy Settings",
+          "Applies Settings.Global and Secure Doze/privacy defaults automatically at sys.boot_completed=1 via init_droidless_settings.sh. Impact: fewer background scans, wakeups and telemetry probes. Controls the droidless_settings oneshot service in init.droidless.rc.",
           "Privacy & Security", "Safe", packages=()),
     # System Services
     _feat("vm-launcher", "Virtual Machine Launcher",
