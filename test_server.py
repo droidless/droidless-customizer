@@ -155,6 +155,15 @@ class CustomizerTests(unittest.TestCase):
             self.assertTrue(ids[identifier]["retain"])
             self.assertEqual(ids[identifier]["safety"], "Safe")
 
+    def test_round11_stripped_test_utilities_absent(self):
+        feature = self.feature("cf-test-utilities")
+        self.assertTrue(feature["checked"])
+        self.assertEqual(feature["safety"], "Safe")
+        self.assertEqual(set(feature["packages"]), {"iperf3", "schedtest", "trace_redactor", "strace", "tombstone_producer", "aidl_lazy_test_server", "aidl_lazy_cb_test_server"})
+        self.paths["denylist"].write_text(DENYLIST + "\n".join(feature["packages"]) + "\n", encoding="utf-8")
+        self.assertFalse(self.feature("cf-test-utilities")["checked"])
+        self.assertEqual(len(self.app.features()), len({f["id"] for f in self.app.features()}))
+
     def _selections(self):
         return [{k: f[k] for k in ("id", "name", "description", "category", "safety", "checked")} for f in self.app.features()]
 

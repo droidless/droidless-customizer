@@ -409,6 +409,12 @@ CATALOG = [
     _feat("idle-settings-hardening", "Automatic Doze / Privacy Settings",
           "Applies Settings.Global and Secure Doze/privacy defaults automatically at sys.boot_completed=1 via init_droidless_settings.sh. Impact: fewer background scans, wakeups and telemetry probes. Controls the droidless_settings oneshot service in init.droidless.rc.",
           "Privacy & Security", "Safe", packages=()),
+    # Round 11: standalone diagnostics and AIDL test servers are not used
+    # by the interactive phone target.
+    _feat("cf-test-utilities", "Cuttlefish Diagnostic & Test Utilities",
+          "Removes seven standalone diagnostic or unit-test binaries while retaining tombstoned, binder runtime and Android networking. Controls iperf3, schedtest, trace_redactor, strace, tombstone_producer and both AIDL lazy-service test servers.",
+          "System Services", "Safe",
+          packages=("iperf3", "schedtest", "trace_redactor", "strace", "tombstone_producer", "aidl_lazy_test_server", "aidl_lazy_cb_test_server")),
     # System Services
     _feat("vm-launcher", "Virtual Machine Launcher",
           "Microdroid virtual-machine launcher. Impact: virtualization RAM and CPU. Controls package VmLauncherApp.",
