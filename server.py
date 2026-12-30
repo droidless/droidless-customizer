@@ -350,6 +350,18 @@ CATALOG = [
           "Isolates untrusted SDK code in a sandbox. Impact: extra process RAM and storage. Controls package SdkSandbox.",
           "Privacy & Security", "Optional", packages=("SdkSandbox",)),
 
+    # Round-4 Cuttlefish hardware/daemon features
+    _feat("threadnetwork-demo", "ThreadNetwork Demo App",
+          "Thread radio demo app and AIDL ThreadNetwork HAL. Impact: launcher tile and a boot-time HAL process with no Thread radio behind it. Controls packages ThreadNetworkDemoApp, com.android.hardware.threadnetwork and com.android.threadnetwork.demoapp.",
+          "Connectivity", "Safe",
+          packages=("ThreadNetworkDemoApp", "com.android.hardware.threadnetwork", "com.android.threadnetwork.demoapp")),
+    _feat("nnapi-samples", "NeuralNetworks Sample HALs",
+          "Cuttlefish NNAPI sample drivers (all, limited, shim). Impact: three apex-internal HAL processes started at boot with no consumer. Controls package plus init service stops.",
+          "System Services", "Safe",
+          packages=("android.hardware.neuralnetworks-service-sample-all", "android.hardware.neuralnetworks-service-sample-limited", "android.hardware.neuralnetworks-service-shim-sample")),
+    _feat("cuttlefish-satellite", "Satellite Telephony App",
+          "Cuttlefish satellite telephony probe app. Impact: starts a process at boot; phone module stays required. Controls package com.google.android.telephony.satellite.",
+          "Connectivity", "Safe", packages=("com.google.android.telephony.satellite",)),
     # System Services
     _feat("vm-launcher", "Virtual Machine Launcher",
           "Microdroid virtual-machine launcher. Impact: virtualization RAM and CPU. Controls package VmLauncherApp.",
