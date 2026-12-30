@@ -131,6 +131,14 @@ class CustomizerTests(unittest.TestCase):
         self.assertEqual(self.paths["denylist"].read_bytes(), before)
         self.assertIn("+BasicDreams", preview["configs"]["droidless_denylist.txt"]["diff"])
 
+    def test_round8_runtime_hardening_features_present_and_retained(self):
+        features = self.app.features()
+        ids = {f["id"]: f for f in features}
+        for identifier in ("zram-tuning", "idle-io-hardening", "idle-settings-hardening"):
+            self.assertIn(identifier, ids)
+            self.assertTrue(ids[identifier]["retain"])
+            self.assertEqual(ids[identifier]["safety"], "Safe")
+
     def _selections(self):
         return [{k: f[k] for k in ("id", "name", "description", "category", "safety", "checked")} for f in self.app.features()]
 

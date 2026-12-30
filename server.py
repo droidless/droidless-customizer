@@ -389,6 +389,16 @@ CATALOG = [
           "Privacy & Security", "Safe",
           prop="persist.traced.enable", prop_group="PRODUCT_PROPERTY_OVERRIDES",
           prop_on="0", prop_off="1"),
+    # Round 8: runtime hardening (zRAM / I/O / idle settings in init.droidless.rc)
+    _feat("zram-tuning", "zRAM Swap Tuning (lz4 / no read-ahead)",
+          "Tuned zRAM block queue at boot: lz4 compression, read_ahead_kb=0, nomerges=2, scheduler=none, rotational=0. Impact: lower idle I/O and swap latency on the 3 GB Cuttlefish guest. Controls the round-8 block in product/etc/init/init.droidless.rc.",
+          "Power & Performance", "Safe", packages=()),
+    _feat("idle-io-hardening", "Idle I/O / THP / Dirty-Writeback Hardening",
+          "Boot-time VM tuning: THP off, zswap off, swappiness=100, vfs_cache_pressure=150, dirty_writeback_centisecs=3000, page-cluster=0, sched_autogroup off. Impact: fewer background I/O wakeups at idle. Controls the round-8 on boot block in init.droidless.rc.",
+          "Power & Performance", "Safe", packages=()),
+    _feat("idle-settings-hardening", "Idle / Wakelock Settings Hardening",
+          "Applies Settings.Global/Secure idle keys at boot_completed: auto_time/auto_time_zone off, wifi_wakeup/ble_scan off, network_avoid_bad_wifi off, low_power_trigger_level=0, bugreport_in_power_menu off, screensaver off, animation scales 0.5. Impact: fewer background wakeups and lower GPU cost. Controls the round-8 block in /system/bin/init_droidless_settings.sh.",
+          "Privacy & Security", "Safe", packages=()),
     # System Services
     _feat("vm-launcher", "Virtual Machine Launcher",
           "Microdroid virtual-machine launcher. Impact: virtualization RAM and CPU. Controls package VmLauncherApp.",
