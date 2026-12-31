@@ -81,6 +81,28 @@ class CustomizerTests(unittest.TestCase):
         defaults.write_text('<resources>')
         self.assertFalse(profile()['cf-default-ui'])
 
+    def test_round21_api_gates_and_ambient_context_roundtrip(self):
+        keys = ('music_recognition', 'content_capture', 'content_suggestions', 'search_ui',
+                'smartspace', 'contextual_search', 'wallpaper_effects_generation',
+                'translation', 'ambient_context')
+        path = self.root / 'config.xml'
+        original = '<resources>\n' + ''.join(
+            f'  <bool name="config_droidless_enable_{key}">false</bool>\n' for key in keys
+        ) + '</resources>\n'
+        path.write_text(original)
+        app = server.Customizer(dict(self.paths, gates=path), self.root)
+        enabled = {f['id'] for f in app.features() if f['id'].startswith('cf-api-')
+                   and not f['fixed']}
+        self.assertEqual(enabled, {'cf-api-' + key.replace('_', '-') for key in keys})
+        change = [{'id': 'cf-api-ambient-context', 'keep': True}]
+        self.assertIn('config_droidless_enable_ambient_context', str(app.preview(change)['diff']))
+        self.assertEqual(path.read_text(), original)
+        app.apply(change)
+        self.assertEqual(path.read_text(), original.replace('ambient_context">false',
+                                                           'ambient_context">true'))
+        app.apply([{'id': 'cf-api-ambient-context', 'keep': False}])
+        self.assertEqual(path.read_text(), original)
+
     def test_round19_api_overlay_roundtrip(self):
         path = self.root / 'config.xml'
         key = 'config_droidless_enable_game_manager'
@@ -90,7 +112,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 16)
+        self.assertEqual(len(gates()), 25)
         feature = 'cf-api-game-manager'
         self.assertFalse(gates()[feature]['retain'])
         self.assertTrue(gates()['cf-api-healthconnect']['unavailable'])
@@ -560,6 +582,8 @@ class HttpTests(unittest.TestCase):
         paths["denylist"].write_text(DENYLIST, encoding="utf-8")
         paths["perf"].write_text(PERF, encoding="utf-8")
         paths["props"].write_text(PROPS, encoding="utf-8")
+        paths['preload_policy'] = root / 'droidless-preload-denylist.txt'
+        paths['preload_classes'] = root / 'preloaded-classes'
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(server.Customizer(paths, root), root))
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
@@ -576,10 +600,34 @@ class HttpTests(unittest.TestCase):
         with urlopen(request, timeout=5) as response:
             return response.status, response.read()
 
+    def test_preload_source_summary(self):
+        root = Path(self.tmp.name)
+        def summary():
+            status, body = self.request('/api/preload')
+            self.assertEqual(status, 200)
+            return json.loads(body)
+
+        self.assertFalse(summary()['available'])
+        policy = root / 'droidless-preload-denylist.txt'
+        policy.write_text('# example\n android.print. \nandroid.print.A\nandroid.print.\n')
+        self.assertFalse(summary()['available'])
+        classes = root / 'preloaded-classes'
+        classes.write_text('# ignored\n\nandroid.print.A\nandroid.print.B\nandroid.printservice.C\n')
+        data = summary()
+        self.assertTrue(data['available'])
+        self.assertEqual(data['source_total'], 3)
+        self.assertEqual(data['source_matches'], 2)
+        self.assertEqual(data['entries'], [{'prefix': 'android.print.', 'matches': 2},
+                                           {'prefix': 'android.print.A', 'matches': 1}])
+        policy.write_text('android.nfc.\n')
+        self.assertEqual(summary()['source_matches'], 0)
+
     def test_index_and_features_and_export(self):
         status, body = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Round 20", body)
+        self.assertIn(b"Round 21", body)
+        self.assertIn(b"Zygote preload denylist", body)
+        self.assertIn(b"/api/preload", body)
         self.assertIn(b"SystemServer API Gates", body)
         self.assertIn(b"Screen Saver", body)
         self.assertIn(b"Health Connect Backup", body)

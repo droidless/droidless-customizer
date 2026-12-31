@@ -651,6 +651,15 @@ GATES = {
     'testharness': 'Test harness mode service',
     'serial': 'Serial port manager service',
     'print': 'Printing service',
+    'music_recognition': 'Music recognition',
+    'content_capture': 'Content capture',
+    'content_suggestions': 'Content suggestions',
+    'search_ui': 'Search UI',
+    'smartspace': 'Smartspace',
+    'contextual_search': 'Contextual search',
+    'wallpaper_effects_generation': 'Wallpaper effects generation',
+    'translation': 'Translation',
+    'ambient_context': 'AmbientContext service',
 }
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(
@@ -709,6 +718,29 @@ class Customizer:
         if path is None or not path.exists():
             return ""
         return path.read_text(encoding="utf-8", errors="replace")
+
+    def preload_summary(self):
+        """Count source class entries, independently of device log availability."""
+        def entries(name):
+            lines = (line.strip() for line in self._read(name).splitlines())
+            return [line for line in lines if line and not line.startswith('#')]
+
+        try:
+            prefixes = tuple(dict.fromkeys(entries('preload_policy')))
+            classes = entries('preload_classes')
+        except OSError:
+            return {'available': False}
+        if not prefixes or not classes:
+            return {'available': False}
+        # Overlapping prefixes contribute only once to the overall total.
+        return {
+            'available': True,
+            'source_total': len(classes),
+            'source_matches': sum(name.startswith(prefixes) for name in classes),
+            'entries': [{'prefix': prefix,
+                         'matches': sum(name.startswith(prefix) for name in classes)}
+                        for prefix in prefixes],
+        }
 
     def _optional_config_text(self):
         path = self.paths.get("config")
@@ -1240,6 +1272,8 @@ def make_handler(app, root):
             try:
                 if path in ("/", "/index.html"):
                     self._index()
+                elif path == "/api/preload":
+                    self._send_json(app.preload_summary())
                 elif path == "/api/features":
                     self._send_json(app.features())
                 elif path == "/api/export":
@@ -1285,6 +1319,8 @@ def main():
     paths = {
         "denylist": source / "device/droidless/droidless_denylist.txt",
         "gates": source / GATE_PATH,
+        "preload_policy": source / "device/droidless/etc/droidless-preload-denylist.txt",
+        "preload_classes": source / "frameworks/base/config/preloaded-classes",
         "defaults": source / "device/droidless/overlay_cf/frameworks/base/packages/SettingsProvider/res/values/defaults.xml",
         "product": source / "device/droidless/droidless_cf_x86_64_phone.mk",
         "services_odex": (root.parent / "out/aosp/target/product/vsoc_x86_64"

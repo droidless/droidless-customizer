@@ -75,6 +75,13 @@
     .statusline .count-keep { color: var(--good); }
     .statusline .count-remove { color: var(--bad); }
     .actionbar { margin-left: auto; display: flex; gap: 8px; }
+    .preload { margin: 0 0 16px; color: var(--muted); font: 13px/1.6 ui-monospace, monospace; }
+    .preload summary { cursor: pointer; color: var(--text); }
+    .preload summary span { color: var(--good); }
+    .preload ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+      gap: 4px 30px; padding: 0; list-style: none; }
+    .preload li { display: flex; justify-content: space-between; gap: 8px;
+      overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
     .list { border-top: 1px solid var(--line); }
     .section-head {
       display: flex; justify-content: space-between; gap: 12px; align-items: baseline;
@@ -145,7 +152,7 @@
   <header class="topbar">
     <div>
       <h1>Droidless Customizer</h1>
-      <p class="sub">Round 20 · SystemServer API Gates control startup separately from package selection. Rebuild to apply changes. Search for Health Connect Backup, NFC or Screen Saver. SDK Sandbox stays installed. DiskStats and camera badges reflect the build configuration.</p>
+      <p class="sub">Round 21 · SystemServer API Gates control startup separately from package selection. Rebuild to apply changes. Search for Health Connect Backup, NFC or Screen Saver. SDK Sandbox stays installed. DiskStats and camera badges reflect the build configuration.</p>
     </div>
     <div class="live">● LIVE · 0.0.0.0:8090</div>
   </header>
@@ -170,6 +177,13 @@
       <button class="btn primary" id="apply">Apply Changes</button>
     </div>
   </div>
+
+  <details class="preload">
+    <summary>Zygote preload denylist · <span id="preload-summary" aria-live="polite">Loading source…</span></summary>
+    <p>Read-only source matches in <code>frameworks/base/config/preloaded-classes</code>.
+      Overlapping prefixes count once in the total. Runtime skips require boot logs.</p>
+    <ul id="preload-entries"></ul>
+  </details>
 
   <div class="list" id="features"></div>
   <div class="empty" id="empty" hidden>No functions match this filter.</div>
@@ -258,7 +272,28 @@
     list.innerHTML = html;
   }
 
+  async function loadPreload() {
+    const summary = $("preload-summary");
+    const list = $("preload-entries");
+    list.replaceChildren();
+    summary.textContent = "Source unavailable";
+    const response = await fetch("/api/preload", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!data.available) return;
+    const rows = data.entries.map(({ prefix, matches }) => {
+      const item = document.createElement("li");
+      const count = document.createElement("strong");
+      count.textContent = matches;
+      item.append(prefix, count);
+      return item;
+    });
+    list.replaceChildren(...rows);
+    summary.textContent = `${rows.length} prefixes · ${data.source_matches} of ${data.source_total} source entries`;
+  }
+
   async function loadFeatures(showResult = false) {
+    loadPreload().catch(() => { $("preload-summary").textContent = "Source unavailable"; });
     const response = await fetch("/api/features", { cache: "no-store" });
     if (!response.ok) throw new Error(`features request failed: ${response.status}`);
     const data = await response.json();
