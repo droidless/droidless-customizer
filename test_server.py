@@ -188,6 +188,41 @@ class CustomizerTests(unittest.TestCase):
             odex.write_bytes(invalid)
             self.assertFalse(profile()["checked"])
 
+    def test_round16_independent_tools_and_restore(self):
+        path = self.paths["denylist"]
+        modules = {"cf-idlcli": "idlcli", "cf-evemu-record": "evemu-record"}
+        path.write_text(DENYLIST + "\nidlcli\nevemu-record\n")
+        for key, module in modules.items():
+            self.assertEqual(self.feature(key)["packages"], [module])
+            self.assertFalse(self.feature(key)["checked"])
+            for keep in (True, True, False):
+                self.app.apply([{"id": key, "keep": keep}])
+                lines = path.read_text().splitlines()
+                for other, name in modules.items():
+                    expected = key == other and keep
+                    self.assertEqual(lines.count(name), int(not expected))
+                    self.assertEqual(self.feature(other)["retain"], expected)
+
+    def test_round16_cellular_default_is_read_only(self):
+        script = self.root / "init_droidless_settings.sh"
+        app = server.Customizer(dict(self.paths, settings=script), self.root)
+        key = "cf-cellular-on-demand"
+        def profile():
+            return next(f for f in app.features() if f["id"] == key)
+        self.assertTrue(profile()["fixed"])
+        self.assertFalse(profile()["checked"])
+        ignored = "# settings put global mobile_data_always_on 0\nsettings put secure mobile_data_always_on 0\n"
+        script.write_text(ignored)
+        self.assertFalse(profile()["checked"])
+        active = ignored + "settings put global mobile_data_always_on 0 # on demand\n"
+        script.write_text(active)
+        self.assertTrue(profile()["retain"])
+        with self.assertRaises(server.ValidationError):
+            app.apply([{"id": key, "keep": False}])
+        self.assertEqual(script.read_text(), active)
+        script.write_text(active + "settings put global mobile_data_always_on 1\n")
+        self.assertFalse(profile()["retain"])
+
     def test_round15_route_tools_roundtrip(self):
         for name in ("tracepath", "tracepath6", "traceroute6"):
             key = "cf-" + name
@@ -336,7 +371,8 @@ class HttpTests(unittest.TestCase):
         status, body = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Screen Saver", body)
-        self.assertIn(b"Round 15", body)
+        self.assertIn(b"Round 16", body)
+        self.assertIn(b"evemu-record", body)
         self.assertIn(b"Firmware default", body)
         status, body = self.request("/api/features")
         self.assertEqual(status, 200)

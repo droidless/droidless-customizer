@@ -452,6 +452,15 @@ CATALOG = [
     _feat("cf-lockagent", "Lock agent debugging tools",
           "Include the userdebug wrapper, JVMTI agent and crash helper. Not required for Android screen locking.",
           "System Services", "Optional", packages=("start_with_lockagent",)),
+    _feat("cf-idlcli", "HAL command-line diagnostics (idlcli)",
+          "Include the userdebug HAL command client. The HAL services and Binder libraries stay installed either way.",
+          "System Services", "Optional", packages=("idlcli",)),
+    _feat("cf-evemu-record", "Input event recorder (evemu-record)",
+          "Include the userdebug evdev recorder. Removing it does not change touch, keyboard or WebRTC input handling.",
+          "System Services", "Optional", packages=("evemu-record",)),
+    _feat("cf-cellular-on-demand", "Cellular data on demand",
+          "The boot script sets mobile_data_always_on to 0. It leaves the mobile data switch, Ethernet, HTTP proxy and ADB unchanged.",
+          "Connectivity", "Safe", fixed=True),
     _feat("cf-tracepath", "IPv4 path MTU (tracepath)",
           "Include the optional tracepath shell diagnostic. Routing works without it.",
           "Connectivity", "Optional", packages=("tracepath",)),
@@ -639,6 +648,7 @@ class Customizer:
             "cf-system-server-speed": (len(filters) == 1 and filters[0][0] in ("=", ":=")
                                        and filters[0][1].strip() == "speed"),
             "cf-system-server-preopt": _valid_speed_odex(self.paths.get("services_odex")),
+            "cf-cellular-on-demand": globals_.get("mobile_data_always_on") == "0",
             "cf-default-ui": (globals_.get("disable_window_blurs") == "1" and
                               all(globals_.get(k) == "0.5" for k in scales)),
             "cf-default-location": (globals_.get("wifi_networks_available_notification_on") == "0" and
