@@ -164,7 +164,42 @@ class CustomizerTests(unittest.TestCase):
         self.assertFalse(self.feature("cf-test-utilities")["checked"])
         self.assertEqual(len(self.app.features()), len({f["id"] for f in self.app.features()}))
 
-    def test_round13_system_server_speed_preopt_is_fixed(self):
+    def test_round14_preopt_artifact_reads_the_odex_header(self):
+        odex = self.root / "services.odex"
+        app = server.Customizer(dict(self.paths, services_odex=odex), self.root)
+
+        def profile():
+            return next(f for f in app.features() if f["id"] == "cf-system-server-preopt")
+
+        def artifact(metadata):
+            return (b"\x7fELF".ljust(16384, b"\0") + b"oat\n244\0" + bytes(56)
+                    + len(metadata).to_bytes(4, "little") + metadata)
+
+        self.assertFalse(profile()["checked"])
+        speed = b"compiler-filter\0speed\0"
+        odex.write_bytes(artifact(b"compilation-reason\0prebuilt\0" + speed))
+        self.assertTrue(profile()["checked"])
+        self.assertTrue(profile()["fixed"])
+        with self.assertRaises(server.ValidationError):
+            app.apply([{"id": "cf-system-server-preopt", "keep": False}])
+        for invalid in (b"not-an-oat-file", artifact(speed)[:-1], artifact(speed * 2),
+                        artifact(b"compiler-filter\0speed-profile\0"),
+                        artifact(b"k\0v\0") + speed, artifact(speed).replace(b"244", b"245")):
+            odex.write_bytes(invalid)
+            self.assertFalse(profile()["checked"])
+
+    def test_round14_optional_debug_tools_are_independent(self):
+        tools = {"cf-lockagent": "start_with_lockagent", "cf-thread-cli": "ot-cli-ftd"}
+        for key, module in tools.items():
+            self.assertEqual(self.feature(key)["packages"], [module])
+            self.app.apply([{"id": key, "keep": False}])
+            self.assertFalse(self.feature(key)["retain"])
+        self.app.apply([{"id": "cf-lockagent", "keep": True}])
+        self.assertTrue(self.feature("cf-lockagent")["retain"])
+        self.assertFalse(self.feature("cf-thread-cli")["retain"])
+        self.assertNotIn("ot-ctl", self.paths["denylist"].read_text().splitlines())
+
+    def test_round14_system_server_speed_preopt_is_fixed(self):
         product = self.root / "droidless_cf_x86_64_phone.mk"
         app = server.Customizer(dict(self.paths, product=product), self.root)
 
@@ -292,7 +327,7 @@ class HttpTests(unittest.TestCase):
         status, body = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Screen Saver", body)
-        self.assertIn(b"Round 13", body)
+        self.assertIn(b"Round 14", body)
         self.assertIn(b"Firmware default", body)
         status, body = self.request("/api/features")
         self.assertEqual(status, 200)

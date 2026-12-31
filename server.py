@@ -32,6 +32,31 @@ CATEGORIES = (
 )
 
 
+def _valid_speed_odex(path):
+    """Read the bounded OAT 244 key/value store, not arbitrary ELF strings."""
+    if path is None:
+        return False
+    try:
+        with path.open("rb") as artifact:
+            header = artifact.read(81920)
+    except OSError:
+        return False
+    offset = header.find(b"oat\n244\0")
+    # x86_64 ART 244: little-endian key_value_store_size_ ends the fixed header.
+    start = offset + 68
+    if offset < 0 or start > len(header):
+        return False
+    size = int.from_bytes(header[start - 4:start], "little")
+    store = header[start:start + size]
+    if len(store) != size or not store.endswith(b"\0"):
+        return False
+    items = store[:-1].split(b"\0")
+    keys = items[::2]
+    if len(items) % 2 or len(set(keys)) != len(keys) or b"" in keys:
+        return False
+    return dict(zip(keys, items[1::2])).get(b"compiler-filter") == b"speed"
+
+
 class ValidationError(ValueError):
     """Selection payload is invalid; no files have been written."""
 
@@ -419,8 +444,17 @@ CATALOG = [
           "The Cuttlefish framework overlay sets the initial master sync preference. Users can still enable sync in Settings.",
           "Power & Performance", "Safe", fixed=True),
     _feat("cf-system-server-speed", "System Server Speed Preopt",
-          "The Cuttlefish product requests the speed compiler filter for system_server. This read-only flag reflects the product makefile, not measured boot time or the final compiler invocation.",
+          "The Cuttlefish makefile requests speed for system_server. Compare with the built artifact below.",
           "Power & Performance", "Safe", fixed=True),
+    _feat("cf-system-server-preopt", "Preopt artifact verified",
+          "True only when the emitted system/framework/oat/x86_64/services.odex contains the ART compiler-filter speed header.",
+          "Power & Performance", "Safe", fixed=True),
+    _feat("cf-lockagent", "Lock agent debugging tools",
+          "Include the userdebug wrapper, JVMTI agent and crash helper. Not required for Android screen locking.",
+          "System Services", "Optional", packages=("start_with_lockagent",)),
+    _feat("cf-thread-cli", "OpenThread test CLI",
+          "Include the Full Thread Device test shell. This leaves the ot-ctl control client unchanged.",
+          "Connectivity", "Optional", packages=("ot-cli-ftd",)),
     # Round 12: neither switch changes the active camera provider or boot jars.
     _feat("cf-fast-scene-camera", "Camera scene cycling test",
           "Includes an alternate camera APEX for rapid scene cycling. The standard Cuttlefish provider stays installed either way.",
@@ -595,6 +629,7 @@ class Customizer:
         return {
             "cf-system-server-speed": (len(filters) == 1 and filters[0][0] in ("=", ":=")
                                        and filters[0][1].strip() == "speed"),
+            "cf-system-server-preopt": _valid_speed_odex(self.paths.get("services_odex")),
             "cf-default-ui": (globals_.get("disable_window_blurs") == "1" and
                               all(globals_.get(k) == "0.5" for k in scales)),
             "cf-default-location": (globals_.get("wifi_networks_available_notification_on") == "0" and
@@ -992,6 +1027,8 @@ def main():
         "denylist": source / "device/droidless/droidless_denylist.txt",
         "settings": source / "device/droidless/init_droidless_settings.sh",
         "product": source / "device/droidless/droidless_cf_x86_64_phone.mk",
+        "services_odex": (root.parent / "out/aosp/target/product/vsoc_x86_64"
+                          / "system/framework/oat/x86_64/services.odex"),
         "sync": source / "device/droidless/overlay_cf/frameworks/base/core/res/res/values/droidless_sync.xml",
         "perf": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config-perf.xml",
         "config": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config.xml",

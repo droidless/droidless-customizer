@@ -145,7 +145,7 @@
   <header class="topbar">
     <div>
       <h1>Droidless Customizer</h1>
-      <p class="sub">Round 13 · Cuttlefish phone. Review the system-server compiler filter, 0.5× transitions, window blur, location and sync defaults. Choose whether to include the camera test variant, radio overlays or Screen Saver. Changes take effect after rebuilding.</p>
+      <p class="sub">Round 14 · Cuttlefish phone. Compare the requested compiler filter with the built services.odex. Choose whether to include the lock agent, OpenThread test CLI or Screen Saver. Changes take effect after rebuilding.</p>
     </div>
     <div class="live">● LIVE · 0.0.0.0:8090</div>
   </header>
@@ -194,6 +194,7 @@
   }[c]));
 
   function labelFor(feature) {
+    if (feature.id === "cf-system-server-preopt") return feature.checked ? "Verified: speed" : "Speed not verified";
     if (feature.fixed) return feature.checked ? "Firmware default" : "Not configured";
     return feature.checked ? "Keep" : "Remove";
   }
