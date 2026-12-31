@@ -418,6 +418,9 @@ CATALOG = [
     _feat("cf-default-sync", "Automatic account sync off by default",
           "The Cuttlefish framework overlay sets the initial master sync preference. Users can still enable sync in Settings.",
           "Power & Performance", "Safe", fixed=True),
+    _feat("cf-system-server-speed", "System Server Speed Preopt",
+          "The Cuttlefish product requests the speed compiler filter for system_server. This read-only flag reflects the product makefile, not measured boot time or the final compiler invocation.",
+          "Power & Performance", "Safe", fixed=True),
     # Round 12: neither switch changes the active camera provider or boot jars.
     _feat("cf-fast-scene-camera", "Camera scene cycling test",
           "Includes an alternate camera APEX for rapid scene cycling. The standard Cuttlefish provider stays installed either way.",
@@ -583,7 +586,15 @@ class Customizer:
                     if len(cmd) == 5 and cmd[:3] == ["settings", "put", "global"]}
         scales = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
         sync = self._xml_values([self._read("sync")])
+        # Only report an unambiguous literal setting in this product file.
+        # Do not guess the result of Make expansion or conflicting assignments.
+        filters = re.findall(
+            r"^[ \t]*PRODUCT_SYSTEM_SERVER_COMPILER_FILTER[ \t]*([:+?]?=)[ \t]*([^#\r\n]*)",
+            self._read("product"), re.MULTILINE,
+        )
         return {
+            "cf-system-server-speed": (len(filters) == 1 and filters[0][0] in ("=", ":=")
+                                       and filters[0][1].strip() == "speed"),
             "cf-default-ui": (globals_.get("disable_window_blurs") == "1" and
                               all(globals_.get(k) == "0.5" for k in scales)),
             "cf-default-location": (globals_.get("wifi_networks_available_notification_on") == "0" and
@@ -980,6 +991,7 @@ def main():
     paths = {
         "denylist": source / "device/droidless/droidless_denylist.txt",
         "settings": source / "device/droidless/init_droidless_settings.sh",
+        "product": source / "device/droidless/droidless_cf_x86_64_phone.mk",
         "sync": source / "device/droidless/overlay_cf/frameworks/base/core/res/res/values/droidless_sync.xml",
         "perf": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config-perf.xml",
         "config": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config.xml",

@@ -164,6 +164,35 @@ class CustomizerTests(unittest.TestCase):
         self.assertFalse(self.feature("cf-test-utilities")["checked"])
         self.assertEqual(len(self.app.features()), len({f["id"] for f in self.app.features()}))
 
+    def test_round13_system_server_speed_preopt_is_fixed(self):
+        product = self.root / "droidless_cf_x86_64_phone.mk"
+        app = server.Customizer(dict(self.paths, product=product), self.root)
+
+        def profile():
+            return next(f for f in app.features() if f["id"] == "cf-system-server-speed")
+
+        self.assertFalse(profile()["checked"])
+        key = "PRODUCT_SYSTEM_SERVER_COMPILER_FILTER"
+        product.write_text(f"# {key} := speed\n{key} := speed-profile\n")
+        self.assertFalse(profile()["retain"])
+        product.write_text(f"{key} := speed # firmware default\n")
+        feature = profile()
+        self.assertTrue(feature["checked"])
+        self.assertTrue(feature["retain"])
+        self.assertTrue(feature["fixed"])
+        self.assertEqual(feature["safety"], "Safe")
+        with self.assertRaises(server.ValidationError):
+            app.apply([{"id": "cf-system-server-speed", "keep": False}])
+        self.assertFalse(self.paths["selections"].exists())
+        product.write_text(f"{key} := speed\n{key}=verify\n")
+        self.assertFalse(profile()["checked"])
+        for assignment in ("?= speed", "+= speed", ":= speed extra", "= $(FILTER)"):
+            with self.subTest(assignment=assignment):
+                product.write_text(f"{key} {assignment}\n")
+                self.assertFalse(profile()["checked"])
+        product.write_text(f"{key}=speed\n")
+        self.assertTrue(profile()["checked"])
+
     def test_round12_trim_only_optional_camera_and_radio_overlays(self):
         modules = {
             "cf-fast-scene-camera": ["com.google.emulated.camera.provider.hal.fastscenecycle"],
@@ -263,7 +292,7 @@ class HttpTests(unittest.TestCase):
         status, body = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Screen Saver", body)
-        self.assertIn(b"Round 12", body)
+        self.assertIn(b"Round 13", body)
         self.assertIn(b"Firmware default", body)
         status, body = self.request("/api/features")
         self.assertEqual(status, 200)
