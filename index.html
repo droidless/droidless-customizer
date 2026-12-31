@@ -145,7 +145,7 @@
   <header class="topbar">
     <div>
       <h1>Droidless Customizer</h1>
-      <p class="sub">Round 16 · Cuttlefish phone. Restore idlcli or evemu-record independently under System Services. Connectivity shows the cellular data default from the boot script. Search for Screen Saver or other features below. Rebuild to apply changes.</p>
+      <p class="sub">Round 17 · Cuttlefish phone. Restore Ad Services, On-Device Personalization or Federated Compute under Privacy &amp; Security. SDK Sandbox stays installed. The DiskStats badge shows boot policy. Rebuild to apply payload changes. Search for Screen Saver or other features below.</p>
     </div>
     <div class="live">● LIVE · 0.0.0.0:8090</div>
   </header>
@@ -195,6 +195,9 @@
 
   function labelFor(feature) {
     if (feature.id === "cf-system-server-preopt") return feature.checked ? "Verified: speed" : "Speed not verified";
+    if (feature.unavailable) return "Source unavailable";
+    if (["ad-services", "on-device-personalization", "federated-compute", "sdk-sandbox"].includes(feature.id)) return feature.checked ? "In APEX" : "Trimmed from APEX";
+    if (feature.id === "cf-diskstats-idle-job") return feature.checked ? "Disabled on boot" : "Not configured";
     if (feature.fixed) return feature.checked ? "Firmware default" : "Not configured";
     return feature.checked ? "Keep" : "Remove";
   }

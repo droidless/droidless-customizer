@@ -188,6 +188,58 @@ class CustomizerTests(unittest.TestCase):
             odex.write_bytes(invalid)
             self.assertFalse(profile()["checked"])
 
+    def test_round17_apex_restore_switches(self):
+        paths = dict(self.paths, ads=self.root / 'ads.bp', odp=self.root / 'odp.bp')
+        app = server.Customizer(paths, self.root)
+        ads = 'apex {\n    name: "com.android.adservices",\n    apps: ["SdkSandbox"],\n    jni_libs: [],\n}\n'
+        odp = 'apex {\n    name: "com.android.ondevicepersonalization",\n    apps: [],\n    jni_libs: [],\n}\n'
+        paths['ads'].write_text(ads)
+        paths['odp'].write_text(odp)
+        def states():
+            return {f['id']: f for f in app.features()}
+        for key in ('ad-services', 'on-device-personalization', 'federated-compute'):
+            self.assertFalse(states()[key]['retain'])
+        self.assertTrue(states()['sdk-sandbox']['retain'])
+        with self.assertRaises(server.ValidationError):
+            app.apply([{'id': 'sdk-sandbox', 'keep': False}])
+        for key, bp, apk, library in (
+                ('ad-services', 'ads', 'AdServicesApk', 'libhpke_jni'),
+                ('on-device-personalization', 'odp', 'OnDevicePersonalization', 'libfcp_cpp_dep_jni'),
+                ('federated-compute', 'odp', 'FederatedCompute', 'libfcp_hpke_jni')):
+            req = [{'id': key, 'keep': True}]
+            preview = app.preview(req)
+            self.assertIn(apk, str(preview['changed_files']) + str(preview['configs']))
+            self.assertEqual(paths['ads'].read_text(), ads)
+            self.assertEqual(paths['odp'].read_text(), odp)
+            app.apply(req)
+            self.assertIn(apk, paths[bp].read_text())
+            self.assertIn(library, paths[bp].read_text())
+            self.assertTrue(states()[key]['retain'])
+            self.assertFalse(app.apply(req)['changed'])
+            app.apply([{'id': key, 'keep': False}])
+            self.assertEqual(paths['ads'].read_text(), ads)
+            self.assertEqual(paths['odp'].read_text(), odp)
+
+        app.apply([{'id': 'on-device-personalization', 'keep': True},
+                   {'id': 'federated-compute', 'keep': True}])
+        app.apply([{'id': 'on-device-personalization', 'keep': False}])
+        self.assertIn('libfcp_cpp_dep_jni', paths['odp'].read_text())
+        self.assertTrue(states()['federated-compute']['retain'])
+        app.apply([{'id': 'federated-compute', 'keep': False}])
+        self.assertEqual(paths['odp'].read_text(), odp)
+
+    def test_round17_unknown_payload_fails_closed(self):
+        path = self.root / 'ads.bp'
+        text = ('apex {\n    name: "com.android.adservices",\n'
+                '    apps: ["Unexpected", "SdkSandbox"],\n    jni_libs: ["libtflite_support_classifiers_native", "libhpke_jni"],\n}\n')
+        path.write_text(text)
+        app = server.Customizer(dict(self.paths, ads=path), self.root)
+        self.assertTrue(next(f for f in app.features() if f['id'] == 'ad-services')['fixed'])
+        with self.assertRaises(server.ValidationError):
+            app.apply([{'id': 'ad-services', 'keep': True}])
+        self.assertEqual(path.read_text(), text)
+        self.assertFalse(self.paths['selections'].exists())
+
     def test_round16_independent_tools_and_restore(self):
         path = self.paths["denylist"]
         modules = {"cf-idlcli": "idlcli", "cf-evemu-record": "evemu-record"}
@@ -202,6 +254,30 @@ class CustomizerTests(unittest.TestCase):
                     expected = key == other and keep
                     self.assertEqual(lines.count(name), int(not expected))
                     self.assertEqual(self.feature(other)["retain"], expected)
+
+    def test_round17_diskstats_runtime_state_is_read_only_and_source_derived(self):
+        script = self.root / "init_droidless_settings.sh"
+        key = "cf-diskstats-idle-job"
+        app = server.Customizer(dict(self.paths, settings=script), self.root)
+        def profile():
+            return next(f for f in app.features() if f["id"] == key)
+        active = "settings put global enable_diskstats_logging 1\n"
+        script.write_text(active)
+        self.assertTrue(profile()["fixed"])
+        self.assertFalse(profile()["checked"])
+        disabled = ("settings put global enable_diskstats_logging 0\n"
+                    "if cmd jobscheduler get-job-state -u 0 android 1145656139 >/dev/null 2>&1; then\n"
+                    "    cmd jobscheduler cancel -u 0 android 1145656139 >/dev/null\n"
+                    "fi\n")
+        for invalid in (disabled.replace('cmd jobscheduler cancel', '# cmd jobscheduler cancel'),
+                        disabled.replace('1145656139', '1145656138'), disabled + active):
+            script.write_text(invalid)
+            self.assertFalse(profile()["checked"])
+        script.write_text(disabled)
+        self.assertTrue(profile()["checked"])
+        with self.assertRaises(server.ValidationError):
+            app.apply([{"id": key, "keep": False}])
+        self.assertEqual(script.read_text(), disabled)
 
     def test_round16_cellular_default_is_read_only(self):
         script = self.root / "init_droidless_settings.sh"
@@ -371,8 +447,9 @@ class HttpTests(unittest.TestCase):
         status, body = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Screen Saver", body)
-        self.assertIn(b"Round 16", body)
-        self.assertIn(b"evemu-record", body)
+        self.assertIn(b"Round 17", body)
+        self.assertIn(b"SDK Sandbox", body)
+        self.assertIn(b"DiskStats", body)
         self.assertIn(b"Firmware default", body)
         status, body = self.request("/api/features")
         self.assertEqual(status, 200)

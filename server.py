@@ -1,7 +1,7 @@
 """Droidless feature customizer.
 
-Reads the four Droidless build inputs, exposes a catalog of real Android
-features, and rewrites only delimited managed blocks when selections change.
+Reads Droidless build inputs and edits managed configuration and the two
+validated APEX payload arrays. Changes take effect on rebuild.
 """
 from __future__ import annotations
 
@@ -55,6 +55,62 @@ def _valid_speed_odex(path):
     if len(items) % 2 or len(set(keys)) != len(keys) or b"" in keys:
         return False
     return dict(zip(keys, items[1::2])).get(b"compiler-filter") == b"speed"
+
+
+# Only literal, top-level payload arrays in these two flat APEX declarations
+# are editable. Never rewrite a variable, conditional, or unknown module.
+APEXES = {
+    "ads": ("AdServices", "com.android.adservices",
+            {"ad-services": "AdServicesApk", "sdk-sandbox": "SdkSandbox"},
+            ["libtflite_support_classifiers_native", "libhpke_jni"]),
+    "odp": ("OnDevicePersonalization", "com.android.ondevicepersonalization",
+            {"on-device-personalization": "OnDevicePersonalization",
+             "federated-compute": "FederatedCompute"},
+            ["libfcp_cpp_dep_jni", "libfcp_hpke_jni"]),
+}
+APEX_IDS = {key for _, _, apps, _ in APEXES.values() for key in apps}
+
+
+def _payload(text, key, desired=None):
+    module, name, mapping, libraries = APEXES[key]
+    blocks = [m for m in re.finditer(r"(?ms)^apex[ \t]*\{([^{}]*)^\}", text)
+              if re.search(r'(?m)^\s*name:\s*"' + re.escape(name) + r'"\s*,', m[1])]
+    if len(blocks) != 1 or "/*" in blocks[0][1]:
+        raise ValidationError(f"Unrecognized {module} APEX declaration")
+    block = blocks[0]
+    fields = {}
+    values = {}
+    for field in ("apps", "jni_libs"):
+        matches = list(re.finditer(r"(?m)^[ \t]*" + field + r"\s*:\s*(\[[^\[\]]*\])\s*,[ \t]*$", block[1]))
+        if len(matches) != 1 or len(re.findall(r"(?m)^\s*" + field + r"\s*:", block[1])) != 1:
+            raise ValidationError(f"Unsupported {module} {field}")
+        fields[field] = matches[0]
+        raw = re.sub(r",\s*\]$", "]", matches[0][1])
+        try:
+            items = json.loads(raw)
+        except ValueError as exc:
+            raise ValidationError(f"Nonliteral {module} {field}") from exc
+        if not all(isinstance(item, str) for item in items) or len(items) != len(set(items)):
+            raise ValidationError(f"Invalid {module} {field}")
+        values[field] = items
+    apps = values["apps"]
+    if (set(apps) - set(mapping.values()) or (key == "ads" and "SdkSandbox" not in apps)
+            or set(values["jni_libs"]) != (set(libraries) if set(apps) - {"SdkSandbox"} else set())):
+        raise ValidationError(f"Unknown or incomplete {module} payload")
+    current = {ident: app in apps for ident, app in mapping.items()}
+    if desired is None:
+        return current
+    if key == "ads" and not desired["sdk-sandbox"]:
+        raise ValidationError("SDK Sandbox is required")
+    selected = [app for ident, app in mapping.items() if desired[ident]]
+    if set(selected) == set(apps):
+        return text
+    # Preserve the original JNI pair while either ODP client is enabled.
+    changes = {"apps": selected, "jni_libs": libraries if set(selected) - {"SdkSandbox"} else []}
+    for field, match in sorted(fields.items(), key=lambda item: item[1].start(1), reverse=True):
+        start, end = match.span(1)
+        text = text[:block.start(1) + start] + json.dumps(changes[field]) + text[block.start(1) + end:]
+    return text
 
 
 class ValidationError(ValueError):
@@ -366,17 +422,17 @@ CATALOG = [
           "Companion-device pairing service. Impact: background service RAM and radio wakeups. Controls package CompanionDeviceManager.",
           "Privacy & Security", "Optional", packages=("CompanionDeviceManager",)),
     _feat("federated-compute", "Federated Compute",
-          "Federated on-device compute client. Impact: periodic background CPU/RAM and battery. Controls package FederatedCompute.",
-          "Privacy & Security", "Optional", packages=("FederatedCompute",)),
-    _feat("on-device-personalization", "On Device Personalization",
-          "On-device personalization service. Impact: background CPU/RAM. Controls package OnDevicePersonalization.",
-          "Privacy & Security", "Optional", packages=("OnDevicePersonalization",)),
+          "Restore FederatedCompute and the shared native libraries in the personalization APEX.",
+          "Privacy & Security", "Optional"),
+    _feat("on-device-personalization", "On-Device Personalization",
+          "Restore the personalization APK. Its shared JNI libraries stay while either client is enabled.",
+          "Privacy & Security", "Optional"),
     _feat("ad-services", "Ad Services",
-          "Advertising ID and privacy sandbox service. Impact: background CPU/RAM and analytics wakeups. Controls package AdServicesApk.",
-          "Privacy & Security", "Optional", packages=("AdServicesApk",)),
+          "Restore AdServicesApk and its two JNI libraries. The SDK Sandbox and classpaths stay intact.",
+          "Privacy & Security", "Optional"),
     _feat("sdk-sandbox", "SDK Sandbox",
-          "Isolates untrusted SDK code in a sandbox. Impact: extra process RAM and storage. Controls package SdkSandbox.",
-          "Privacy & Security", "Optional", packages=("SdkSandbox",)),
+          "Required PackageManager provider in the AdServices APEX. Always retained.",
+          "Privacy & Security", "Safe", fixed=True),
 
     # Round-4 Cuttlefish hardware/daemon features
     _feat("threadnetwork-demo", "ThreadNetwork Demo App",
@@ -461,6 +517,10 @@ CATALOG = [
     _feat("cf-cellular-on-demand", "Cellular data on demand",
           "The boot script sets mobile_data_always_on to 0. It leaves the mobile data switch, Ethernet, HTTP proxy and ADB unchanged.",
           "Connectivity", "Safe", fixed=True),
+    # Round 17: runtime init hardening is status-only in the build-file editor.
+    _feat("cf-diskstats-idle-job", "Daily DiskStats job disabled",
+          "Boot policy turns off storage surveys and cancels only Android job 1145656139 for user 0.",
+          "Privacy & Security", "Safe", fixed=True),
     _feat("cf-tracepath", "IPv4 path MTU (tracepath)",
           "Include the optional tracepath shell diagnostic. Routing works without it.",
           "Connectivity", "Optional", packages=("tracepath",)),
@@ -649,6 +709,9 @@ class Customizer:
                                        and filters[0][1].strip() == "speed"),
             "cf-system-server-preopt": _valid_speed_odex(self.paths.get("services_odex")),
             "cf-cellular-on-demand": globals_.get("mobile_data_always_on") == "0",
+            "cf-diskstats-idle-job": (globals_.get("enable_diskstats_logging") == "0" and
+                                      any(cmd[:7] == "cmd jobscheduler cancel -u 0 android 1145656139".split()
+                                          for cmd in commands)),
             "cf-default-ui": (globals_.get("disable_window_blurs") == "1" and
                               all(globals_.get(k) == "0.5" for k in scales)),
             "cf-default-location": (globals_.get("wifi_networks_available_notification_on") == "0" and
@@ -662,15 +725,25 @@ class Customizer:
             props = self._prop_values(self._read("props"))
             xml_values = self._current_xml_values()
             defaults = self._phone_defaults()
+            apex_state = {}
+            for key in APEXES:
+                try:
+                    apex_state.update(_payload(self._read(key), key))
+                except (OSError, ValidationError):
+                    continue  # unavailable, not an instruction to trim
             result = []
             for feature in CATALOG:
-                if feature["id"] in defaults:
-                    keep = defaults[feature["id"]]
+                identifier = feature["id"]
+                unavailable = identifier in APEX_IDS and identifier not in apex_state
+                if identifier in APEX_IDS:
+                    keep = apex_state.get(identifier, False)
+                elif identifier in defaults:
+                    keep = defaults[identifier]
                 else:
                     keep = self._keep_for(feature, denied, props, xml_values)
                 checked = (not keep) if feature["_invert_api"] else keep
                 result.append({
-                    "id": feature["id"],
+                    "id": identifier,
                     "name": feature["name"],
                     "description": feature["description"],
                     "category": feature["category"],
@@ -678,7 +751,8 @@ class Customizer:
                     "packages": list(feature["_packages"]),
                     "checked": checked,
                     "retain": keep,
-                    "fixed": feature["_fixed"],
+                    "fixed": feature["_fixed"] or unavailable,
+                    "unavailable": unavailable,
                 })
             return result
 
@@ -709,7 +783,7 @@ class Customizer:
             if keep_requested and keep is None:
                 keep = bool(current[identifier].get("retain", not checked))
             control = bool(keep) if keep is not None else bool(checked)
-            if feature["_fixed"] and control != current[identifier]["retain"]:
+            if current[identifier]["fixed"] and control != current[identifier]["retain"]:
                 raise ValidationError(f"read-only firmware setting: {identifier}")
             if feature["safety"] == "Boot-critical" and not control:
                 raise ValidationError(f"boot-critical feature cannot be removed: {identifier}")
@@ -846,6 +920,13 @@ class Customizer:
                 "perf": "config-perf.xml",
                 "props": "props.mk",
             }
+            desired = {entry["id"]: entry.get("keep", entry["checked"]) for entry in normalized}
+            for key, (module, _, mapping, _) in APEXES.items():
+                if not any(f["id"] in mapping and f["retain"] != desired[f["id"]] for f in current):
+                    continue
+                actual[key] = self._read(key)
+                generated[key] = _payload(actual[key], key, desired)
+                names[key] = f"packages/modules/{module}/apex/Android.bp"
             configs = {}
             changed_files = []
             for key, filename in names.items():
@@ -1052,6 +1133,8 @@ def main():
         "perf": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config-perf.xml",
         "config": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config.xml",
         "props": source / "vendor/droidless/config/props.mk",
+        "ads": source / "packages/modules/AdServices/apex/Android.bp",
+        "odp": source / "packages/modules/OnDevicePersonalization/apex/Android.bp",
         "selections": root / "selections.json",
         "snapshot": root / "export.json",
     }
