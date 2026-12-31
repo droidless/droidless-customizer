@@ -57,8 +57,7 @@ def _valid_speed_odex(path):
     return dict(zip(keys, items[1::2])).get(b"compiler-filter") == b"speed"
 
 
-# Only literal, top-level payload arrays in these two flat APEX declarations
-# are editable. Never rewrite a variable, conditional, or unknown module.
+# Edit literal arrays only; NFC JNI is restricted to multilib.first.
 APEXES = {
     "ads": ("AdServices", "com.android.adservices",
             {"ad-services": "AdServicesApk", "sdk-sandbox": "SdkSandbox"},
@@ -67,50 +66,82 @@ APEXES = {
             {"on-device-personalization": "OnDevicePersonalization",
              "federated-compute": "FederatedCompute"},
             ["libfcp_cpp_dep_jni", "libfcp_hpke_jni"]),
+    "health": ("HealthFitness", "com.android.healthfitness",
+               {"health-connect-backup": "HealthConnectBackupRestore",
+                "health-connect-controller": "HealthConnectController"}, []),
+    "nfc": ("Nfc", "com.android.nfcservices",
+            {"cf-nfc-client": "NfcNciApex"}, ["libnfc_nci_jni"]),
 }
 APEX_IDS = {key for _, _, apps, _ in APEXES.values() for key in apps}
 
 
 def _payload(text, key, desired=None):
     module, name, mapping, libraries = APEXES[key]
-    blocks = [m for m in re.finditer(r"(?ms)^apex[ \t]*\{([^{}]*)^\}", text)
-              if re.search(r'(?m)^\s*name:\s*"' + re.escape(name) + r'"\s*,', m[1])]
-    if len(blocks) != 1 or "/*" in blocks[0][1]:
+    # Accept only a unique named module. NFC alone uses a nested custom_apex.
+    kind = "custom_apex" if key == "nfc" else "apex"
+    named = re.compile(r'(?m)^[ \t]*name\s*:\s*"' + re.escape(name) + r'"\s*,')
+    roots = [m for m in re.finditer(r'(?ms)^' + kind + r'[ \t]*\{(.*?)^\}', text)
+             if named.search(m[1])]
+    if len(roots) != 1 or len(named.findall(text)) != 1:
         raise ValidationError(f"Unrecognized {module} APEX declaration")
-    block = blocks[0]
+    root = roots[0]
+    body = root[1]
+    if "/*" in body:
+        raise ValidationError(f"Unsupported {module} comment")
+    # Mask line comments without moving edit offsets or damaging quoted // paths.
+    clean = re.sub(r'"(?:[^"\\]|\\.)*"|//[^\n]*',
+                   lambda m: ' ' * len(m[0]) if m[0].startswith('//') else m[0], body)
+    flat = clean
+    if key == "nfc":
+        multi = re.compile(r'(?m)^[ \t]*multilib\s*:\s*\{\s*first\s*:\s*\{\s*'
+                           r'jni_libs\s*:\s*\[[^\[\]]*\]\s*,\s*\}\s*,\s*\}\s*,')
+        config = re.compile(r'(?m)^[ \t]*soong_config_variables\s*:\s*\{\s*'
+                            r'nfc_apex_bootclasspath_fragment\s*:\s*\{\s*'
+                            r'bootclasspath_fragments\s*:\s*\[\s*'
+                            r'"com.android.nfcservices-bootclasspath-fragment"\s*,?\s*\]\s*,'
+                            r'\s*\}\s*,\s*\}\s*,')
+        for group in (multi, config):
+            flat, count = group.subn('', flat)
+            if count != 1:
+                raise ValidationError("Unexpected NFC JNI or boot fragment layout")
+    if '{' in flat or '}' in flat:
+        raise ValidationError(f"Conditional {module} payload")
     fields = {}
     values = {}
-    for field in ("apps", "jni_libs"):
-        matches = list(re.finditer(r"(?m)^[ \t]*" + field + r"\s*:\s*(\[[^\[\]]*\])\s*,[ \t]*$", block[1]))
-        if len(matches) != 1 or len(re.findall(r"(?m)^\s*" + field + r"\s*:", block[1])) != 1:
+    for field in ('apps', 'jni_libs'):
+        occurrences = re.findall(r'\b' + field + r'\s*:', clean)
+        if key == 'health' and field == 'jni_libs' and not occurrences:
+            continue
+        match = re.search(r'(?m)^[ \t]*' + field + r'\s*:\s*(\[[^\[\]]*\])\s*,[ \t]*$', clean)
+        if (len(occurrences) != 1 or not match or (key == 'health' and field == 'jni_libs')
+                or match[1] != body[match.start(1):match.end(1)]):
             raise ValidationError(f"Unsupported {module} {field}")
-        fields[field] = matches[0]
-        raw = re.sub(r",\s*\]$", "]", matches[0][1])
         try:
-            items = json.loads(raw)
+            items = json.loads(re.sub(r',\s*\]$', ']', match[1]))
         except ValueError as exc:
             raise ValidationError(f"Nonliteral {module} {field}") from exc
-        if not all(isinstance(item, str) for item in items) or len(items) != len(set(items)):
+        if not all(isinstance(v, str) for v in items) or len(items) != len(set(items)):
             raise ValidationError(f"Invalid {module} {field}")
         values[field] = items
-    apps = values["apps"]
-    if (set(apps) - set(mapping.values()) or (key == "ads" and "SdkSandbox" not in apps)
-            or set(values["jni_libs"]) != (set(libraries) if set(apps) - {"SdkSandbox"} else set())):
+        fields[field] = match.span(1)
+    apps = set(values['apps'])
+    required = {'ads': {'SdkSandbox'}, 'health': {'HealthConnectController'}}.get(key, set())
+    if (apps - set(mapping.values()) or not required <= apps or
+            set(values.get('jni_libs', [])) != (set(libraries) if apps - required else set())):
         raise ValidationError(f"Unknown or incomplete {module} payload")
-    current = {ident: app in apps for ident, app in mapping.items()}
     if desired is None:
-        return current
-    if key == "ads" and not desired["sdk-sandbox"]:
-        raise ValidationError("SDK Sandbox is required")
+        return {ident: app in apps for ident, app in mapping.items()}
+    if any(type(desired.get(ident)) is not bool for ident in mapping):
+        raise ValidationError(f"Incomplete {module} selection")
     selected = [app for ident, app in mapping.items() if desired[ident]]
-    if set(selected) == set(apps):
+    if not required.issubset(selected):
+        raise ValidationError(f"Cannot remove required {module} app")
+    if set(selected) == apps:
         return text
-    # Preserve the original JNI pair while either ODP client is enabled.
-    changes = {"apps": selected, "jni_libs": libraries if set(selected) - {"SdkSandbox"} else []}
-    for field, match in sorted(fields.items(), key=lambda item: item[1].start(1), reverse=True):
-        start, end = match.span(1)
-        text = text[:block.start(1) + start] + json.dumps(changes[field]) + text[block.start(1) + end:]
-    return text
+    changes = {'apps': selected, 'jni_libs': libraries if set(selected) - required else []}
+    for field, (start, end) in sorted(fields.items(), key=lambda pair: pair[1], reverse=True):
+        body = body[:start] + json.dumps(changes[field]) + body[end:]
+    return text[:root.start(1)] + body + text[root.end(1):]
 
 
 class ValidationError(ValueError):
@@ -413,11 +444,11 @@ CATALOG = [
           "Exposes the phone camera as a USB webcam. Impact: camera buffer RAM and USB CPU while active. Controls package DeviceAsWebcam.",
           "Privacy & Security", "Optional", packages=("DeviceAsWebcam",)),
     _feat("health-connect-backup", "Health Connect Backup",
-          "Health Connect backup/restore component. Impact: low RAM; database writes on sync. Controls package HealthConnectBackupRestore.",
-          "Privacy & Security", "Optional", packages=("HealthConnectBackupRestore",)),
-    _feat("health-connect-controller", "Health Connect Controller",
-          "Health Connect data controller. Impact: background service RAM and storage. Controls package HealthConnectController.",
-          "Privacy & Security", "Optional", packages=("HealthConnectController",)),
+          "Backup transport inside HealthFitness APEX; boot-classpath module stays installed.",
+          "Privacy & Security", "Optional"),
+    _feat("health-connect-controller", "Health Connect Permission Controller",
+          "Required: registers Android health data permissions. The HealthFitness controller remains installed.",
+          "Privacy & Security", "Safe", fixed=True),
     _feat("companion-manager", "Companion Device Manager",
           "Companion-device pairing service. Impact: background service RAM and radio wakeups. Controls package CompanionDeviceManager.",
           "Privacy & Security", "Optional", packages=("CompanionDeviceManager",)),
@@ -533,6 +564,13 @@ CATALOG = [
     _feat("cf-thread-cli", "OpenThread test CLI",
           "Include the Full Thread Device test shell. This leaves the ot-ctl control client unchanged.",
           "Connectivity", "Optional", packages=("ot-cli-ftd",)),
+    # Round 18: package payload is removed; the APEX boot fragment stays.
+    _feat("cf-nfc-client", "NFC Client in NFC Services APEX",
+          "Remove the unused NfcNciApex app and its exclusive JNI while preserving the APEX registration, manifest, certificate, config and bootclasspath fragment. NFC is absent from the Cuttlefish virtual device.",
+          "Connectivity", "Safe"),
+    _feat("cf-camera-stats-job", "Daily Camera Statistics Job",
+          "Boot script cancels only CameraStatsJobService job 13254266 (0xCA3E7A) in the Android job namespace for user 0. Standard camera provider remains installed.",
+          "System Services", "Safe", fixed=True),
     # Round 12: neither switch changes the active camera provider or boot jars.
     _feat("cf-fast-scene-camera", "Camera scene cycling test",
           "Includes an alternate camera APEX for rapid scene cycling. The standard Cuttlefish provider stays installed either way.",
@@ -712,6 +750,9 @@ class Customizer:
             "cf-diskstats-idle-job": (globals_.get("enable_diskstats_logging") == "0" and
                                       any(cmd[:7] == "cmd jobscheduler cancel -u 0 android 1145656139".split()
                                           for cmd in commands)),
+            "cf-camera-stats-job": any(
+                cmd[:7] == "cmd jobscheduler cancel -u 0 android 13254266".split()
+                for cmd in commands),
             "cf-default-ui": (globals_.get("disable_window_blurs") == "1" and
                               all(globals_.get(k) == "0.5" for k in scales)),
             "cf-default-location": (globals_.get("wifi_networks_available_notification_on") == "0" and
@@ -926,7 +967,8 @@ class Customizer:
                     continue
                 actual[key] = self._read(key)
                 generated[key] = _payload(actual[key], key, desired)
-                names[key] = f"packages/modules/{module}/apex/Android.bp"
+                base_dir = "apps" if key == "nfc" else "modules"
+                names[key] = f"packages/{base_dir}/{module}/apex/Android.bp"
             configs = {}
             changed_files = []
             for key, filename in names.items():
@@ -1135,6 +1177,8 @@ def main():
         "props": source / "vendor/droidless/config/props.mk",
         "ads": source / "packages/modules/AdServices/apex/Android.bp",
         "odp": source / "packages/modules/OnDevicePersonalization/apex/Android.bp",
+        "health": source / "packages/modules/HealthFitness/apex/Android.bp",
+        "nfc": source / "packages/apps/Nfc/apex/Android.bp",
         "selections": root / "selections.json",
         "snapshot": root / "export.json",
     }

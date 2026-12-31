@@ -188,6 +188,84 @@ class CustomizerTests(unittest.TestCase):
             odex.write_bytes(invalid)
             self.assertFalse(profile()["checked"])
 
+    def test_round18_payloads_and_camera_policy(self):
+        paths = dict(self.paths, health=self.root / 'health.bp', nfc=self.root / 'nfc.bp',
+                     settings=self.root / 'settings.sh')
+        health = """apex {
+    name: "com.android.healthfitness",
+    apps: ["HealthConnectController"],
+    bootclasspath_fragments: ["health"],
+}
+"""
+        nfc = """custom_apex {
+    name: "com.android.nfcservices",
+    manifest: "manifest.json",
+    apps: [],
+    multilib: {
+        first: {
+            jni_libs: [],
+        },
+    },
+    soong_config_variables: {
+        nfc_apex_bootclasspath_fragment: {
+            bootclasspath_fragments: ["com.android.nfcservices-bootclasspath-fragment"],
+        },
+    },
+}
+"""
+        paths['health'].write_text(health)
+        paths['nfc'].write_text(nfc)
+        app = server.Customizer(paths, self.root)
+
+        def states():
+            return {f['id']: f for f in app.features()}
+
+        backup, controller = 'health-connect-backup', 'health-connect-controller'
+        client, policy = 'cf-nfc-client', 'cf-camera-stats-job'
+        self.assertFalse(states()[backup]['retain'])
+        self.assertTrue(states()[controller]['fixed'])
+        self.assertTrue(states()[controller]['retain'])
+        self.assertFalse(states()[client]['fixed'])
+        self.assertFalse(states()[client]['retain'])
+        with self.assertRaises(server.ValidationError):
+            app.apply([{'id': controller, 'keep': False}])
+        req = [{'id': key, 'keep': True} for key in (backup, client)]
+        preview = app.preview(req)
+        self.assertIn('packages/apps/Nfc/apex/Android.bp', preview['changed_files'])
+        self.assertIn('packages/modules/HealthFitness/apex/Android.bp', preview['changed_files'])
+        self.assertEqual(paths['health'].read_text(), health)
+        self.assertEqual(paths['nfc'].read_text(), nfc)
+        app.apply(req)
+        self.assertIn('HealthConnectBackupRestore', paths['health'].read_text())
+        self.assertIn('HealthConnectController', paths['health'].read_text())
+        self.assertIn('NfcNciApex', paths['nfc'].read_text())
+        self.assertIn('libnfc_nci_jni', paths['nfc'].read_text())
+        self.assertFalse(app.apply(req)['changed'])
+        app.apply([{'id': key, 'keep': False} for key in (backup, client)])
+        self.assertEqual(paths['health'].read_text(), health)
+        self.assertEqual(paths['nfc'].read_text(), nfc)
+        command = 'cmd jobscheduler cancel -u 0 android 13254266 >/dev/null ||'
+        for bad in ('# ' + command, command.replace('13254266', '13254267'),
+                    command.replace('-u 0', '-u 1')):
+            paths['settings'].write_text(bad)
+            self.assertFalse(states()[policy]['checked'])
+        paths['settings'].write_text(command)
+        self.assertTrue(states()[policy]['checked'])
+        with self.assertRaises(server.ValidationError):
+            app.apply([{'id': policy, 'keep': False}])
+        for bad in (nfc.replace('first:', 'both:'), nfc + nfc,
+                    nfc.replace('apps: []', 'apps: optionalApps'),
+                    nfc.replace('jni_libs: []', 'jni_libs: ["libnfc_nci_jni"]'),
+                    nfc.replace('bootclasspath_fragments:', 'apps: [], bootclasspath_fragments:')):
+            paths['nfc'].write_text(bad)
+            self.assertTrue(states()[client]['unavailable'])
+            with self.assertRaises(server.ValidationError):
+                app.apply(req)
+            self.assertEqual(paths['nfc'].read_text(), bad)
+            self.assertEqual(paths['health'].read_text(), health)
+        paths['health'].write_text(health.replace('"HealthConnectController"', ''))
+        self.assertTrue(states()[backup]['unavailable'])
+
     def test_round17_apex_restore_switches(self):
         paths = dict(self.paths, ads=self.root / 'ads.bp', odp=self.root / 'odp.bp')
         app = server.Customizer(paths, self.root)
@@ -446,8 +524,10 @@ class HttpTests(unittest.TestCase):
     def test_index_and_features_and_export(self):
         status, body = self.request("/")
         self.assertEqual(status, 200)
+        self.assertIn(b"Round 18", body)
         self.assertIn(b"Screen Saver", body)
-        self.assertIn(b"Round 17", body)
+        self.assertIn(b"Health Connect Backup", body)
+        self.assertIn(b"NFC", body)
         self.assertIn(b"SDK Sandbox", body)
         self.assertIn(b"DiskStats", body)
         self.assertIn(b"Firmware default", body)
