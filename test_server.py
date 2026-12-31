@@ -188,6 +188,15 @@ class CustomizerTests(unittest.TestCase):
             odex.write_bytes(invalid)
             self.assertFalse(profile()["checked"])
 
+    def test_round15_route_tools_roundtrip(self):
+        for name in ("tracepath", "tracepath6", "traceroute6"):
+            key = "cf-" + name
+            self.assertEqual(self.feature(key)["packages"], [name])
+            for keep in (False, True, False):
+                self.app.apply([{"id": key, "keep": keep}])
+                self.assertEqual(self.feature(key)["retain"], keep)
+                self.assertEqual(self.paths["denylist"].read_text().splitlines().count(name), int(not keep))
+
     def test_round14_optional_debug_tools_are_independent(self):
         tools = {"cf-lockagent": "start_with_lockagent", "cf-thread-cli": "ot-cli-ftd"}
         for key, module in tools.items():
@@ -327,7 +336,7 @@ class HttpTests(unittest.TestCase):
         status, body = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Screen Saver", body)
-        self.assertIn(b"Round 14", body)
+        self.assertIn(b"Round 15", body)
         self.assertIn(b"Firmware default", body)
         status, body = self.request("/api/features")
         self.assertEqual(status, 200)
