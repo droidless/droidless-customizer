@@ -112,7 +112,10 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 25)
+        self.assertEqual(len(gates()), 33)
+        for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
+                       'blob-store', 'country-detector', 'media-router', 'otadexopt'):
+            self.assertIn('cf-api-' + suffix, gates())
         feature = 'cf-api-game-manager'
         self.assertFalse(gates()[feature]['retain'])
         self.assertTrue(gates()['cf-api-healthconnect']['unavailable'])

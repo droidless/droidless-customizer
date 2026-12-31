@@ -660,6 +660,14 @@ GATES = {
     'wallpaper_effects_generation': 'Wallpaper effects generation',
     'translation': 'Translation',
     'ambient_context': 'AmbientContext service',
+    'dreams': 'Screen Saver (Dreams)',
+    'consumer_ir': 'Consumer infrared',
+    'companion_device': 'Companion device manager',
+    'backup': 'Backup manager and local transport',
+    'blob_store': 'Shared blob storage',
+    'country_detector': 'Country detector',
+    'media_router': 'Media router (required by Settings)',
+    'otadexopt': 'OTA dex optimization',
 }
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(
