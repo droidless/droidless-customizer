@@ -38,7 +38,7 @@ class ValidationError(ValueError):
 
 def _feat(identifier, name, description, category, safety, packages=(), prop=None,
           prop_group="PRODUCT_PRODUCT_PROPERTIES", xml=(), invert_api=False,
-          default_keep=True, prop_on="true", prop_off="false"):
+          default_keep=True, prop_on="true", prop_off="false", fixed=False):
     if category not in CATEGORIES:
         raise ValueError(f"unknown category: {category}")
     return {
@@ -55,6 +55,7 @@ def _feat(identifier, name, description, category, safety, packages=(), prop=Non
         "_default_keep": default_keep,
         "_prop_on": prop_on,
         "_prop_off": prop_off,
+        "_fixed": fixed,
     }
 
 
@@ -227,8 +228,8 @@ CATALOG = [
           "On-device suggestion engine inside Settings. Impact: extra background RAM and AI-models CPU. Controls package SettingsIntelligence.",
           "System Apps", "Optional", packages=("SettingsIntelligence",)),
     _feat("contacts", "Contacts",
-          "Contacts app and provider. Impact: low idle RAM, database storage. Controls Contacts and ContactsProvider.",
-          "System Apps", "Safe", packages=("Contacts", "ContactsProvider")),
+          "Contacts and ContactsProvider are required by this phone profile. Bluetooth PBAP depends on the contacts authority.",
+          "System Apps", "Boot-critical", packages=("Contacts", "ContactsProvider")),
     _feat("messaging", "Messaging and Messaging App",
           "SMS/MMS messaging app and helper. Impact: persistent service RAM. Controls packages Messaging and messaging.",
           "System Apps", "Safe", packages=("Messaging", "messaging")),
@@ -402,13 +403,28 @@ CATALOG = [
           "Power & Performance", "Safe", packages=()),
     _feat("product-prop-namespace", "ro.droidless.* Prop Namespace Fix",
           "Emits the ro.droidless.* diagnostics through PRODUCT_PRODUCT_PROPERTIES (/product/etc/build.prop) instead of PRODUCT_PROPERTY_OVERRIDES (/vendor/build.prop). init parses /vendor/build.prop under the vendor context and SELinux rejects system-owned ro.* keys there, so the props read empty for rounds 6-8. Impact: getprop ro.droidless.round now returns the round number.",
-          "System Services", "Safe",
-          prop="ro.droidless.round", prop_group="PRODUCT_PRODUCT_PROPERTIES"),
+          "System Services", "Safe", fixed=True),
     # Round 10: Settings.Global defaults are applied automatically by a
     # boot-completed oneshot service; this is intentionally not a package trim.
     _feat("idle-settings-hardening", "Automatic Doze / Privacy Settings",
           "Applies Settings.Global and Secure Doze/privacy defaults automatically at sys.boot_completed=1 via init_droidless_settings.sh. Impact: fewer background scans, wakeups and telemetry probes. Controls the droidless_settings oneshot service in init.droidless.rc.",
           "Privacy & Security", "Safe", packages=()),
+    _feat("cf-default-ui", "Fast transitions without window blur",
+          "The boot script sets window, transition and animator scales to 0.5× and disables cross-window blur on SwiftShader.",
+          "UI & Display", "Safe", fixed=True),
+    _feat("cf-default-location", "Location and hotspot notifications off",
+          "The boot script switches off LocationManager for user 0 and suppresses open Wi-Fi network notifications.",
+          "Privacy & Security", "Safe", fixed=True),
+    _feat("cf-default-sync", "Automatic account sync off by default",
+          "The Cuttlefish framework overlay sets the initial master sync preference. Users can still enable sync in Settings.",
+          "Power & Performance", "Safe", fixed=True),
+    # Round 12: neither switch changes the active camera provider or boot jars.
+    _feat("cf-fast-scene-camera", "Camera scene cycling test",
+          "Includes an alternate camera APEX for rapid scene cycling. The standard Cuttlefish provider stays installed either way.",
+          "System Services", "Optional", packages=("com.google.emulated.camera.provider.hal.fastscenecycle",)),
+    _feat("cf-radio-overlays", "NFC and UWB resource overlays",
+          "Adds two Cuttlefish resource APKs. This does not enable the radios: the phone profile marks both unavailable and stops their HALs.",
+          "Connectivity", "Optional", packages=("cuttlefish_overlay_nfc", "cuttlefish_overlay_uwb")),
     # Round 11: standalone diagnostics and AIDL test servers are not used
     # by the interactive phone target.
     _feat("cf-test-utilities", "Cuttlefish Diagnostic & Test Utilities",
@@ -560,14 +576,33 @@ class Customizer:
             return True
         return bool(feature["_default_keep"])
 
+    def _phone_defaults(self):
+        # Match active commands, not comments or stale settings in other namespaces.
+        commands = [line.partition("#")[0].split() for line in self._read("settings").splitlines()]
+        globals_ = {cmd[3]: cmd[4] for cmd in commands
+                    if len(cmd) == 5 and cmd[:3] == ["settings", "put", "global"]}
+        scales = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+        sync = self._xml_values([self._read("sync")])
+        return {
+            "cf-default-ui": (globals_.get("disable_window_blurs") == "1" and
+                              all(globals_.get(k) == "0.5" for k in scales)),
+            "cf-default-location": (globals_.get("wifi_networks_available_notification_on") == "0" and
+                                    "cmd location set-location-enabled false --user 0".split() in commands),
+            "cf-default-sync": sync.get("config_syncstorageengine_masterSyncAutomatically") is False,
+        }
+
     def features(self):
         with self._lock:
             denied = self._denied_packages(self._read("denylist"))
             props = self._prop_values(self._read("props"))
             xml_values = self._current_xml_values()
+            defaults = self._phone_defaults()
             result = []
             for feature in CATALOG:
-                keep = self._keep_for(feature, denied, props, xml_values)
+                if feature["id"] in defaults:
+                    keep = defaults[feature["id"]]
+                else:
+                    keep = self._keep_for(feature, denied, props, xml_values)
                 checked = (not keep) if feature["_invert_api"] else keep
                 result.append({
                     "id": feature["id"],
@@ -578,6 +613,7 @@ class Customizer:
                     "packages": list(feature["_packages"]),
                     "checked": checked,
                     "retain": keep,
+                    "fixed": feature["_fixed"],
                 })
             return result
 
@@ -608,6 +644,8 @@ class Customizer:
             if keep_requested and keep is None:
                 keep = bool(current[identifier].get("retain", not checked))
             control = bool(keep) if keep is not None else bool(checked)
+            if feature["_fixed"] and control != current[identifier]["retain"]:
+                raise ValidationError(f"read-only firmware setting: {identifier}")
             if feature["safety"] == "Boot-critical" and not control:
                 raise ValidationError(f"boot-critical feature cannot be removed: {identifier}")
             entry = {"id": identifier, "checked": bool(checked)}
@@ -941,6 +979,8 @@ def main():
     source = Path("/var/lib/vz/droidless/src/aosp")
     paths = {
         "denylist": source / "device/droidless/droidless_denylist.txt",
+        "settings": source / "device/droidless/init_droidless_settings.sh",
+        "sync": source / "device/droidless/overlay_cf/frameworks/base/core/res/res/values/droidless_sync.xml",
         "perf": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config-perf.xml",
         "config": source / "vendor/droidless/overlay/common/frameworks/base/core/res/res/values/config.xml",
         "props": source / "vendor/droidless/config/props.mk",

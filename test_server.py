@@ -164,6 +164,63 @@ class CustomizerTests(unittest.TestCase):
         self.assertFalse(self.feature("cf-test-utilities")["checked"])
         self.assertEqual(len(self.app.features()), len({f["id"] for f in self.app.features()}))
 
+    def test_round12_trim_only_optional_camera_and_radio_overlays(self):
+        modules = {
+            "cf-fast-scene-camera": ["com.google.emulated.camera.provider.hal.fastscenecycle"],
+            "cf-radio-overlays": ["cuttlefish_overlay_nfc", "cuttlefish_overlay_uwb"],
+        }
+        catalog = {item["id"]: item for item in self.app.features()}
+        for key, names in modules.items():
+            self.assertIn(key, catalog)
+            self.assertEqual(catalog[key]["packages"], names)
+            self.assertTrue(catalog[key]["retain"])
+        trims = [{"id": key, "keep": False} for key in modules]
+        self.app.apply(trims)
+        lines = self.paths["denylist"].read_text().splitlines()
+        for key, names in modules.items():
+            self.assertFalse(self.feature(key)["retain"])
+            self.assertTrue(set(names).issubset(lines))
+        for required in ("com.google.emulated.camera.provider.hal", "com.android.uwb",
+                         "com.android.nfcservices", "com.android.os.statsd", "ContactsProvider"):
+            self.assertNotIn(required, lines)
+        self.assertFalse(self.app.apply(trims)["changed"])
+        self.app.apply([{"id": key, "keep": True} for key in modules])
+        for key in modules:
+            self.assertTrue(self.feature(key)["retain"])
+
+    def test_round12_presets_cannot_remove_contacts_or_write_a_boolean_round(self):
+        for feature_id in ("contacts", "product-prop-namespace"):
+            with self.subTest(feature_id=feature_id):
+                with self.assertRaises(server.ValidationError):
+                    self.app.apply([{"id": feature_id, "keep": False}])
+        self.assertFalse(self.paths["selections"].exists())
+        self.assertNotIn("ro.droidless.round=", self.paths["props"].read_text())
+        self.assertNotIn("ContactsProvider", self.paths["denylist"].read_text())
+
+    def test_round12_profile_reads_build_files_and_rejects_edits(self):
+        paths = dict(self.paths, settings=self.root / "init_droidless_settings.sh",
+                     sync=self.root / "droidless_sync.xml")
+        app = server.Customizer(paths, self.root)
+        def profile():
+            return {f["id"]: f for f in app.features() if f["id"].startswith("cf-default-")}
+        self.assertEqual(set(profile()), {"cf-default-ui", "cf-default-location", "cf-default-sync"})
+        self.assertTrue(all(f["fixed"] and not f["retain"] for f in profile().values()))
+        script = ("settings put global window_animation_scale 0.5\n"
+                  "settings put global transition_animation_scale 0.5\n"
+                  "settings put global animator_duration_scale 0.5\n"
+                  "settings put global disable_window_blurs 1\n"
+                  "cmd location set-location-enabled false --user 0\n"
+                  "settings put global wifi_networks_available_notification_on 0\n")
+        paths["settings"].write_text(script)
+        paths["sync"].write_text('<resources><bool name="config_syncstorageengine_masterSyncAutomatically">false</bool></resources>')
+        self.assertTrue(all(f["retain"] for f in profile().values()))
+        with self.assertRaises(server.ValidationError):
+            app.apply([{"id": "cf-default-ui", "keep": False}])
+        self.assertFalse(paths["selections"].exists())
+        paths["settings"].write_text(script.replace("disable_window_blurs 1", "disable_window_blurs 0"))
+        self.assertFalse(profile()["cf-default-ui"]["retain"])
+        self.assertTrue(profile()["cf-default-location"]["retain"])
+
     def _selections(self):
         return [{k: f[k] for k in ("id", "name", "description", "category", "safety", "checked")} for f in self.app.features()]
 
@@ -206,6 +263,8 @@ class HttpTests(unittest.TestCase):
         status, body = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Screen Saver", body)
+        self.assertIn(b"Round 12", body)
+        self.assertIn(b"Firmware default", body)
         status, body = self.request("/api/features")
         self.assertEqual(status, 200)
         self.assertGreaterEqual(len(json.loads(body)), 50)

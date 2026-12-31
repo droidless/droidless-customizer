@@ -145,7 +145,7 @@
   <header class="topbar">
     <div>
       <h1>Droidless Customizer</h1>
-      <p class="sub">Keep or remove real Android functions, including Screen Saver (BasicDreams / PhotoTable). Checked means keep; unchecked means remove. Boot-critical services stay protected. Round 11 trims diagnostic tools and verifies the boot-applied settings automatically.</p>
+      <p class="sub">Round 12 · Cuttlefish phone. Review 0.5× transitions, window blur, location and sync defaults. Choose whether to include the camera test variant, radio overlays or Screen Saver. Changes take effect after rebuilding.</p>
     </div>
     <div class="live">● LIVE · 0.0.0.0:8090</div>
   </header>
@@ -175,7 +175,7 @@
   <div class="empty" id="empty" hidden>No functions match this filter.</div>
 
   <section id="result" hidden aria-live="polite"></section>
-  <p class="footer">The checkbox is authoritative: checked keeps the feature in Droidless; unchecked removes it. Apply writes delimited managed blocks and leaves the rest of the build files intact.</p>
+  <p class="footer">Check a feature to keep it. Locked services and firmware defaults are read-only. Defaults reflect build files, not live device preferences.</p>
 </main>
 
 <script>
@@ -194,6 +194,7 @@
   }[c]));
 
   function labelFor(feature) {
+    if (feature.fixed) return feature.checked ? "Firmware default" : "Not configured";
     return feature.checked ? "Keep" : "Remove";
   }
 
@@ -236,7 +237,7 @@
     for (const [category, items] of groups) {
       html += `<section aria-labelledby="cat-${esc(category)}"><div class="section-head"><h2 id="cat-${esc(category)}">${esc(category)}</h2><span>${items.length} functions</span></div>`;
       for (const f of items) {
-        const locked = f.safety === "Boot-critical";
+        const locked = f.fixed || f.safety === "Boot-critical";
         const badge = locked ? "boot" : (f.safety === "Safe" ? "safe" : "optional");
         const pkgNote = (f.packages && f.packages.length) ? ` · Packages: ${f.packages.join(", ")}` : "";
         html += `<div class="feature" data-id="${esc(f.id)}">
@@ -245,7 +246,7 @@
             <label class="feature-name" for="cb-${esc(f.id)}">${esc(f.name)}</label><span class="feature-id">${esc(f.id)}</span>
             <p class="feature-desc" id="desc-${esc(f.id)}">${esc(f.description)}${esc(pkgNote)}</p>
           </div>
-          <div class="badges"><span class="badge ${badge}">${esc(f.safety)}</span><span class="badge">${locked ? "Locked Keep" : labelFor(f)}</span></div>
+          <div class="badges"><span class="badge ${badge}">${esc(f.safety)}</span><span class="badge">${f.safety === "Boot-critical" ? "Locked Keep" : labelFor(f)}</span></div>
         </div>`;
       }
       html += "</section>";
@@ -277,6 +278,7 @@
 
   function setAllKeep(predicate) {
     for (const f of state.features) {
+      if (f.fixed) continue;
       if (f.safety === "Boot-critical") {
         f.checked = true;
       } else {
@@ -390,8 +392,8 @@
     const row = input.closest(".feature");
     const feature = state.features.find((f) => f.id === row.dataset.id);
     if (!feature) return;
-    if (feature.safety === "Boot-critical") {
-      input.checked = true;
+    if (feature.fixed || feature.safety === "Boot-critical") {
+      input.checked = feature.checked;
       return;
     }
     feature.checked = input.checked;
