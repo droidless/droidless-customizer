@@ -646,6 +646,11 @@ GATES = {
     'background_install_control': 'Background install control',
     'telemetry_services': 'Binder, looper, disk, media, incident, profiling and tracing services',
     'network_watchlist': 'Network watchlist',
+    'bugreport': 'Bugreport capture service',
+    'binary_transparency': 'Binary transparency service',
+    'testharness': 'Test harness mode service',
+    'serial': 'Serial port manager service',
+    'print': 'Printing service',
 }
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(

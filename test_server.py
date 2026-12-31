@@ -90,7 +90,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 11)
+        self.assertEqual(len(gates()), 16)
         feature = 'cf-api-game-manager'
         self.assertFalse(gates()[feature]['retain'])
         self.assertTrue(gates()['cf-api-healthconnect']['unavailable'])
@@ -579,7 +579,7 @@ class HttpTests(unittest.TestCase):
     def test_index_and_features_and_export(self):
         status, body = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Round 19", body)
+        self.assertIn(b"Round 20", body)
         self.assertIn(b"SystemServer API Gates", body)
         self.assertIn(b"Screen Saver", body)
         self.assertIn(b"Health Connect Backup", body)
