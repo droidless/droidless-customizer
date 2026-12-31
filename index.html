@@ -145,7 +145,7 @@
   <header class="topbar">
     <div>
       <h1>Droidless Customizer</h1>
-      <p class="sub">Round 18 · Search for Health Connect Backup, NFC or Screen Saver. Rebuild to apply changes. The SDK Sandbox, Health Connect permission controller and boot fragments stay installed. DiskStats and camera job badges show boot policy.</p>
+      <p class="sub">Round 19 · SystemServer API Gates control startup separately from package selection. Rebuild to apply changes. Search for Health Connect Backup, NFC or Screen Saver. SDK Sandbox stays installed. DiskStats and camera badges reflect the build configuration.</p>
     </div>
     <div class="live">● LIVE · 0.0.0.0:8090</div>
   </header>
@@ -187,7 +187,7 @@
     query: "",
     busy: false,
   };
-  const tabs = ["All", "UI & Display", "System Apps", "Connectivity", "Power & Performance", "Privacy & Security", "System Services"];
+  const tabs = ["All", "UI & Display", "System Apps", "Connectivity", "Power & Performance", "Privacy & Security", "System Services", "SystemServer API Gates"];
   const $ = (id) => document.getElementById(id);
   const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -197,7 +197,7 @@
     if (feature.id === "cf-system-server-preopt") return feature.checked ? "Verified: speed" : "Speed not verified";
     if (feature.unavailable) return "Source unavailable";
     if (["ad-services", "on-device-personalization", "federated-compute", "sdk-sandbox"].includes(feature.id)) return feature.checked ? "In APEX" : "Trimmed from APEX";
-    if (feature.id === "cf-diskstats-idle-job") return feature.checked ? "Disabled on boot" : "Not configured";
+    if (["cf-diskstats-idle-job", "cf-camera-stats-job"].includes(feature.id)) return feature.checked ? "Scheduling disabled" : "Not configured";
     if (feature.fixed) return feature.checked ? "Firmware default" : "Not configured";
     return feature.checked ? "Keep" : "Remove";
   }

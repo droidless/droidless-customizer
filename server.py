@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 import threading
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -29,6 +30,7 @@ CATEGORIES = (
     "Power & Performance",
     "Privacy & Security",
     "System Services",
+    "SystemServer API Gates",
 )
 
 
@@ -516,16 +518,14 @@ CATALOG = [
     _feat("product-prop-namespace", "ro.droidless.* Prop Namespace Fix",
           "Emits the ro.droidless.* diagnostics through PRODUCT_PRODUCT_PROPERTIES (/product/etc/build.prop) instead of PRODUCT_PROPERTY_OVERRIDES (/vendor/build.prop). init parses /vendor/build.prop under the vendor context and SELinux rejects system-owned ro.* keys there, so the props read empty for rounds 6-8. Impact: getprop ro.droidless.round now returns the round number.",
           "System Services", "Safe", fixed=True),
-    # Round 10: Settings.Global defaults are applied automatically by a
-    # boot-completed oneshot service; this is intentionally not a package trim.
-    _feat("idle-settings-hardening", "Automatic Doze / Privacy Settings",
-          "Applies Settings.Global and Secure Doze/privacy defaults automatically at sys.boot_completed=1 via init_droidless_settings.sh. Impact: fewer background scans, wakeups and telemetry probes. Controls the droidless_settings oneshot service in init.droidless.rc.",
-          "Privacy & Security", "Safe", packages=()),
+    _feat("idle-settings-hardening", "Initial Doze and scan defaults",
+          "SettingsProvider seeds idle constants and disables always-on Wi-Fi and BLE scans when the database is created.",
+          "Privacy & Security", "Safe", fixed=True),
     _feat("cf-default-ui", "Fast transitions without window blur",
-          "The boot script sets window, transition and animator scales to 0.5× and disables cross-window blur on SwiftShader.",
+          "SettingsProvider seeds 0.5× animation scales and disables window blur on first boot.",
           "UI & Display", "Safe", fixed=True),
     _feat("cf-default-location", "Location and hotspot notifications off",
-          "The boot script switches off LocationManager for user 0 and suppresses open Wi-Fi network notifications.",
+          "SettingsProvider initializes location mode to off and suppresses open Wi-Fi network notifications.",
           "Privacy & Security", "Safe", fixed=True),
     _feat("cf-default-sync", "Automatic account sync off by default",
           "The Cuttlefish framework overlay sets the initial master sync preference. Users can still enable sync in Settings.",
@@ -546,11 +546,11 @@ CATALOG = [
           "Include the userdebug evdev recorder. Removing it does not change touch, keyboard or WebRTC input handling.",
           "System Services", "Optional", packages=("evemu-record",)),
     _feat("cf-cellular-on-demand", "Cellular data on demand",
-          "The boot script sets mobile_data_always_on to 0. It leaves the mobile data switch, Ethernet, HTTP proxy and ADB unchanged.",
+          "SettingsProvider sets mobile_data_always_on to 0 by default without changing the mobile data switch.",
           "Connectivity", "Safe", fixed=True),
-    # Round 17: runtime init hardening is status-only in the build-file editor.
+    # Job policy is derived from the same overlay as service startup.
     _feat("cf-diskstats-idle-job", "Daily DiskStats job disabled",
-          "Boot policy turns off storage surveys and cancels only Android job 1145656139 for user 0.",
+          "The telemetry gate skips DiskStats startup and SettingsProvider disables storage surveys.",
           "Privacy & Security", "Safe", fixed=True),
     _feat("cf-tracepath", "IPv4 path MTU (tracepath)",
           "Include the optional tracepath shell diagnostic. Routing works without it.",
@@ -569,7 +569,7 @@ CATALOG = [
           "Remove the unused NfcNciApex app and its exclusive JNI while preserving the APEX registration, manifest, certificate, config and bootclasspath fragment. NFC is absent from the Cuttlefish virtual device.",
           "Connectivity", "Safe"),
     _feat("cf-camera-stats-job", "Daily Camera Statistics Job",
-          "Boot script cancels only CameraStatsJobService job 13254266 (0xCA3E7A) in the Android job namespace for user 0. Standard camera provider remains installed.",
+          "The telemetry gate prevents scheduling CameraStatsJobService. The camera provider remains installed.",
           "System Services", "Safe", fixed=True),
     # Round 12: neither switch changes the active camera provider or boot jars.
     _feat("cf-fast-scene-camera", "Camera scene cycling test",
@@ -631,6 +631,61 @@ CATALOG = [
           "Runtime permission management and grant UI. Impact: low RAM; required for app permissions. Boot-critical.",
           "System Services", "Boot-critical"),
 ]
+
+GATE_PATH = 'device/droidless/overlay_cf/frameworks/base/core/res/res/values/config.xml'
+GATE_PREFIX = 'config_droidless_enable_'
+GATES = {
+    'adservices': 'Advertising services manager',
+    'on_device_personalization': 'On-device personalization',
+    'healthconnect': 'Health Connect service',
+    'on_device_intelligence': 'On-device intelligence',
+    'wearable_sensing': 'Wearable sensing',
+    'game_manager': 'Game manager',
+    'dynamic_system': 'Dynamic system updates',
+    'speech': 'Speech recognition and text-to-speech',
+    'background_install_control': 'Background install control',
+    'telemetry_services': 'Binder, looper, disk, media, incident, profiling and tracing services',
+    'network_watchlist': 'Network watchlist',
+}
+GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
+CATALOG.extend(
+    _feat(identifier, GATES[key.removeprefix(GATE_PREFIX)],
+          f'{key} in {GATE_PATH}. Enable at build time; does not install optional APEX payloads.',
+          'SystemServer API Gates', 'Optional')
+    for identifier, key in GATE_IDS.items()
+)
+
+
+def _gate_values(text, desired=None):
+    # Preserve comments, spacing and unrelated resources. Only edit a unique literal
+    # whose source span matches a direct, active XML child.
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        root = None
+    states = {}
+    edits = []
+    if root is not None and root.tag == 'resources':
+        masked = re.sub(r'<!--.*?-->|<!\[CDATA\[.*?\]\]>', lambda m: ' ' * len(m[0]), text, flags=re.S)
+        for identifier, key in GATE_IDS.items():
+            nodes = root.findall(f"bool[@name='{key}']")
+            if len(nodes) != 1 or len(nodes[0]):
+                continue
+            pattern = rf'''<bool\s+name\s*=\s*(["']){re.escape(key)}\1\s*>\s*(true|false)\s*</bool>'''
+            matches = list(re.finditer(pattern, masked))
+            if len(matches) != 1 or matches[0][2] != (nodes[0].text or '').strip():
+                continue
+            states[identifier] = matches[0][2] == 'true'
+            if desired is not None and identifier in desired:
+                edits.append((*matches[0].span(2), str(desired[identifier]).lower()))
+    if desired is None:
+        return states
+    if desired.keys() - states.keys():
+        raise ValidationError('Missing, ambiguous or invalid product gate')
+    for start, end, value in sorted(edits, reverse=True):
+        text = text[:start] + value + text[end:]
+    return text
+
 
 if len({feature["id"] for feature in CATALOG}) != len(CATALOG):
     raise RuntimeError("duplicate form feature id")
@@ -729,23 +784,51 @@ class Customizer:
             return True
         return bool(feature["_default_keep"])
 
-    def _phone_defaults(self):
-        # Match active commands, not comments or stale settings in other namespaces.
+    def _provider_defaults(self, gates):
+        try:
+            root = ET.fromstring(self._read("defaults"))
+        except ET.ParseError:
+            root = None
+
+        def value(tag, name):
+            if root is None or root.tag != "resources":
+                return None
+            nodes = root.findall(f"{tag}[@name='{name}']")
+            if len(nodes) == 1 and not len(nodes[0]):
+                return (nodes[0].text or "").strip()
+            return None
+
+        globals_ = {}
+        if root is not None and root.tag == "resources":
+            arrays = root.findall("string-array[@name='droidless_global_defaults']")
+            if len(arrays) == 1:
+                for item in arrays[0].findall("item"):
+                    name, sep, setting = (item.text or "").strip().partition("=")
+                    if sep:
+                        globals_[name] = setting if name not in globals_ else None
+        telemetry_off = gates.get("cf-api-telemetry-services") is False
+        return {
+            "cf-cellular-on-demand": value("bool", "def_mobile_data_always_on") == "false",
+            "cf-diskstats-idle-job": telemetry_off and globals_.get("enable_diskstats_logging") == "0",
+            "cf-camera-stats-job": telemetry_off,
+            "cf-default-ui": (value("fraction", "def_window_animation_scale") == "50%" and
+                              value("fraction", "def_window_transition_scale") == "50%" and
+                              globals_.get("animator_duration_scale") == "0.5" and
+                              globals_.get("disable_window_blurs") == "1"),
+            "cf-default-location": (value("integer", "def_location_mode") == "0" and
+                                    value("bool", "def_networks_available_notification_on") == "false"),
+            "idle-settings-hardening": (value("integer", "def_wifi_scan_always_available") == "0" and
+                                        globals_.get("ble_scan_always_enabled") == "0" and
+                                        bool(globals_.get("device_idle_constants"))),
+        }
+
+    def _legacy_defaults(self):
+        # Only older products without a provider overlay use the oneshot.
         commands = [line.partition("#")[0].split() for line in self._read("settings").splitlines()]
         globals_ = {cmd[3]: cmd[4] for cmd in commands
                     if len(cmd) == 5 and cmd[:3] == ["settings", "put", "global"]}
         scales = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
-        sync = self._xml_values([self._read("sync")])
-        # Only report an unambiguous literal setting in this product file.
-        # Do not guess the result of Make expansion or conflicting assignments.
-        filters = re.findall(
-            r"^[ \t]*PRODUCT_SYSTEM_SERVER_COMPILER_FILTER[ \t]*([:+?]?=)[ \t]*([^#\r\n]*)",
-            self._read("product"), re.MULTILINE,
-        )
         return {
-            "cf-system-server-speed": (len(filters) == 1 and filters[0][0] in ("=", ":=")
-                                       and filters[0][1].strip() == "speed"),
-            "cf-system-server-preopt": _valid_speed_odex(self.paths.get("services_odex")),
             "cf-cellular-on-demand": globals_.get("mobile_data_always_on") == "0",
             "cf-diskstats-idle-job": (globals_.get("enable_diskstats_logging") == "0" and
                                       any(cmd[:7] == "cmd jobscheduler cancel -u 0 android 1145656139".split()
@@ -757,6 +840,23 @@ class Customizer:
                               all(globals_.get(k) == "0.5" for k in scales)),
             "cf-default-location": (globals_.get("wifi_networks_available_notification_on") == "0" and
                                     "cmd location set-location-enabled false --user 0".split() in commands),
+        }
+
+    def _phone_defaults(self, gates):
+        defaults = (self._provider_defaults(gates) if "defaults" in self.paths
+                    else self._legacy_defaults())
+        sync = self._xml_values([self._read("sync")])
+        # Only report an unambiguous literal setting in this product file.
+        # Do not guess the result of Make expansion or conflicting assignments.
+        filters = re.findall(
+            r"^[ \t]*PRODUCT_SYSTEM_SERVER_COMPILER_FILTER[ \t]*([:+?]?=)[ \t]*([^#\r\n]*)",
+            self._read("product"), re.MULTILINE,
+        )
+        return {
+            "cf-system-server-speed": (len(filters) == 1 and filters[0][0] in ("=", ":=")
+                                       and filters[0][1].strip() == "speed"),
+            "cf-system-server-preopt": _valid_speed_odex(self.paths.get("services_odex")),
+            **defaults,
             "cf-default-sync": sync.get("config_syncstorageengine_masterSyncAutomatically") is False,
         }
 
@@ -765,7 +865,8 @@ class Customizer:
             denied = self._denied_packages(self._read("denylist"))
             props = self._prop_values(self._read("props"))
             xml_values = self._current_xml_values()
-            defaults = self._phone_defaults()
+            gates = _gate_values(self._read("gates"))
+            defaults = self._phone_defaults(gates)
             apex_state = {}
             for key in APEXES:
                 try:
@@ -776,7 +877,10 @@ class Customizer:
             for feature in CATALOG:
                 identifier = feature["id"]
                 unavailable = identifier in APEX_IDS and identifier not in apex_state
-                if identifier in APEX_IDS:
+                if identifier in GATE_IDS:
+                    unavailable = identifier not in gates
+                    keep = gates.get(identifier, False)
+                elif identifier in APEX_IDS:
                     keep = apex_state.get(identifier, False)
                 elif identifier in defaults:
                     keep = defaults[identifier]
@@ -962,6 +1066,12 @@ class Customizer:
                 "props": "props.mk",
             }
             desired = {entry["id"]: entry.get("keep", entry["checked"]) for entry in normalized}
+            gate_changes = {f['id']: desired[f['id']] for f in current
+                            if f['id'] in GATE_IDS and f['retain'] != desired[f['id']]}
+            if gate_changes:
+                actual['gates'] = self._read('gates')
+                generated['gates'] = _gate_values(actual['gates'], gate_changes)
+                names['gates'] = GATE_PATH
             for key, (module, _, mapping, _) in APEXES.items():
                 if not any(f["id"] in mapping and f["retain"] != desired[f["id"]] for f in current):
                     continue
@@ -1039,6 +1149,8 @@ class Customizer:
                 "config-perf.xml": self._read("perf"),
                 "props.mk": self._read("props"),
             }
+            if "gates" in self.paths:
+                configs[GATE_PATH] = self._read("gates")
             selections = []
             path = self.paths.get("selections")
             if path and path.exists():
@@ -1167,7 +1279,8 @@ def main():
     source = Path("/var/lib/vz/droidless/src/aosp")
     paths = {
         "denylist": source / "device/droidless/droidless_denylist.txt",
-        "settings": source / "device/droidless/init_droidless_settings.sh",
+        "gates": source / GATE_PATH,
+        "defaults": source / "device/droidless/overlay_cf/frameworks/base/packages/SettingsProvider/res/values/defaults.xml",
         "product": source / "device/droidless/droidless_cf_x86_64_phone.mk",
         "services_odex": (root.parent / "out/aosp/target/product/vsoc_x86_64"
                           / "system/framework/oat/x86_64/services.odex"),

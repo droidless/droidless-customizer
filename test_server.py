@@ -55,6 +55,61 @@ class CustomizerTests(unittest.TestCase):
     def feature(self, identifier):
         return next(f for f in self.app.features() if f["id"] == identifier)
 
+    def test_provider_overlay_is_authoritative(self):
+        defaults = self.root / 'defaults.xml'
+        gates = self.root / 'config.xml'
+        defaults.write_text('''<resources>
+            <bool name="def_mobile_data_always_on">false</bool>
+            <integer name="def_location_mode">0</integer>
+            <bool name="def_networks_available_notification_on">false</bool>
+            <fraction name="def_window_animation_scale">50%</fraction>
+            <fraction name="def_window_transition_scale">50%</fraction>
+            <string-array name="droidless_global_defaults">
+                <item>disable_window_blurs=1</item><item>animator_duration_scale=0.5</item>
+                <item>enable_diskstats_logging=0</item>
+            </string-array></resources>''')
+        gates.write_text('<resources><bool name="config_droidless_enable_telemetry_services">false</bool></resources>')
+        app = server.Customizer(dict(self.paths, defaults=defaults, gates=gates), self.root)
+        def profile():
+            return {f['id']: f['retain'] for f in app.features()}
+        for key in ('cf-default-ui', 'cf-default-location', 'cf-cellular-on-demand',
+                    'cf-diskstats-idle-job', 'cf-camera-stats-job'):
+            self.assertTrue(profile()[key], key)
+        gates.write_text(gates.read_text().replace('false', 'true'))
+        self.assertFalse(profile()['cf-camera-stats-job'])
+        self.assertFalse(profile()['cf-diskstats-idle-job'])
+        defaults.write_text('<resources>')
+        self.assertFalse(profile()['cf-default-ui'])
+
+    def test_round19_api_overlay_roundtrip(self):
+        path = self.root / 'config.xml'
+        key = 'config_droidless_enable_game_manager'
+        entry = f'<bool name="{key}">false</bool>'
+        original = f'<resources><!-- {entry} -->{entry}</resources>'
+        path.write_text(original)
+        app = server.Customizer(dict(self.paths, gates=path), self.root)
+        def gates():
+            return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
+        self.assertEqual(len(gates()), 11)
+        feature = 'cf-api-game-manager'
+        self.assertFalse(gates()[feature]['retain'])
+        self.assertTrue(gates()['cf-api-healthconnect']['unavailable'])
+        request = [{'id': feature, 'keep': True}]
+        self.assertIn(key, str(app.preview(request)['diff']))
+        self.assertEqual(path.read_text(), original)
+        app.apply(request)
+        self.assertTrue(gates()[feature]['retain'])
+        self.assertIn(f'<!-- {entry} -->', path.read_text())
+        self.assertFalse(app.apply(request)['changed'])
+        self.assertIn(path.read_text(), app.export_config()['configs'].values())
+        app.apply([{'id': feature, 'keep': False}])
+        self.assertEqual(path.read_text(), original)
+        for bad in (entry + entry, entry.replace('false', 'maybe'), '<bad'):
+            path.write_text(f'<resources>{bad}</resources>')
+            self.assertTrue(gates()[feature]['unavailable'])
+            with self.assertRaises(server.ValidationError):
+                app.apply(request)
+
     def test_catalog_has_fifty_unique_features_and_required_screensaver(self):
         features = self.app.features()
         self.assertGreaterEqual(len(features), 50)
@@ -524,7 +579,8 @@ class HttpTests(unittest.TestCase):
     def test_index_and_features_and_export(self):
         status, body = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Round 18", body)
+        self.assertIn(b"Round 19", body)
+        self.assertIn(b"SystemServer API Gates", body)
         self.assertIn(b"Screen Saver", body)
         self.assertIn(b"Health Connect Backup", body)
         self.assertIn(b"NFC", body)
