@@ -628,7 +628,7 @@ class HttpTests(unittest.TestCase):
     def test_index_and_features_and_export(self):
         status, body = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Round 21", body)
+        self.assertIn(b"Round 22", body)
         self.assertIn(b"Zygote preload denylist", body)
         self.assertIn(b"/api/preload", body)
         self.assertIn(b"SystemServer API Gates", body)
