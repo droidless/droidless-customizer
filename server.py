@@ -678,6 +678,16 @@ GATES = {
     'fingerprint': 'Fingerprint service',
     'face': 'Face and iris service',
     'auth': 'Auth service',
+    'app_integrity': 'App integrity (Play Integrity)',
+    'connmetrics': 'Connectivity metrics',
+    'dropbox': 'DropBox manager',
+    'textclassification': 'Text classification',
+    'textservices': 'Text services',
+    'soundtrigger': 'Sound trigger',
+    'slice': 'Slice manager',
+    'people': 'People manager',
+    'system_update': 'System update',
+    'virtualdevice': 'Virtual device manager',
 }
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(

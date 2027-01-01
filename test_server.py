@@ -112,7 +112,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 43)
+        self.assertEqual(len(gates()), 53)
         for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
                        'blob-store', 'country-detector', 'media-router', 'otadexopt',
                        'autofill', 'credential', 'app-search', 'app-hibernation',
@@ -137,6 +137,31 @@ class CustomizerTests(unittest.TestCase):
             self.assertTrue(gates()[feature]['unavailable'])
             with self.assertRaises(server.ValidationError):
                 app.apply(request)
+
+    def test_round24_api_gates_exposed_and_roundtrip(self):
+        keys = ('app_integrity', 'connmetrics', 'dropbox', 'textclassification',
+                'textservices', 'soundtrigger', 'slice', 'people', 'system_update',
+                'virtualdevice')
+        path = self.root / 'config.xml'
+        original = '<resources>\n' + ''.join(
+            f'  <bool name="config_droidless_enable_{key}">false</bool>\n' for key in keys
+        ) + '</resources>\n'
+        path.write_text(original)
+        app = server.Customizer(dict(self.paths, gates=path), self.root)
+        gates = {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
+        for suffix in ('app-integrity', 'connmetrics', 'dropbox', 'textclassification',
+                       'textservices', 'soundtrigger', 'slice', 'people', 'system-update',
+                       'virtualdevice'):
+            self.assertIn('cf-api-' + suffix, gates)
+        feature = 'cf-api-virtualdevice'
+        request = [{'id': feature, 'keep': True}]
+        self.assertIn('config_droidless_enable_virtualdevice', str(app.preview(request)['diff']))
+        self.assertEqual(path.read_text(), original)
+        app.apply(request)
+        self.assertEqual(path.read_text(), original.replace('virtualdevice\">false',
+                                                           'virtualdevice\">true'))
+        app.apply([{'id': feature, 'keep': False}])
+        self.assertEqual(path.read_text(), original)
 
     def test_catalog_has_fifty_unique_features_and_required_screensaver(self):
         features = self.app.features()
