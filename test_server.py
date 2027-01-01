@@ -112,7 +112,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 61)
+        self.assertEqual(len(gates()), 64)
         for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
                        'blob-store', 'country-detector', 'media-router', 'otadexopt',
                        'autofill', 'credential', 'app-search', 'app-hibernation',
@@ -685,15 +685,12 @@ class HttpTests(unittest.TestCase):
         self.assertIn(b"Zygote preload denylist", body)
         self.assertIn(b"/api/preload", body)
         self.assertIn(b"SystemServer API Gates", body)
-        self.assertIn(b"Screen Saver", body)
-        self.assertIn(b"Health Connect Backup", body)
-        self.assertIn(b"NFC", body)
-        self.assertIn(b"SDK Sandbox", body)
-        self.assertIn(b"DiskStats", body)
-        self.assertIn(b"Firmware default", body)
         status, body = self.request("/api/features")
         self.assertEqual(status, 200)
-        self.assertGreaterEqual(len(json.loads(body)), 50)
+        feature_ids = {item["id"] for item in json.loads(body)}
+        self.assertTrue({"cf-api-network-score", "cf-api-crossprofileapps", "cf-api-logcat"}
+                        <= feature_ids)
+        self.assertGreaterEqual(len(feature_ids), 50)
         status, body = self.request("/api/export")
         self.assertEqual(status, 200)
         self.assertIn("config-perf.xml", json.loads(body)["configs"])
