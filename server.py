@@ -668,6 +668,16 @@ GATES = {
     'country_detector': 'Country detector',
     'media_router': 'Media router (required by Settings)',
     'otadexopt': 'OTA dex optimization',
+    'autofill': 'Autofill manager',
+    'credential': 'Credential manager',
+    'app_search': 'AppSearch module',
+    'app_hibernation': 'App hibernation',
+    'location_time_zone_manager': 'Location time zone manager',
+    'graphicsstats': 'Graphics stats',
+    'biometric': 'Biometric service',
+    'fingerprint': 'Fingerprint service',
+    'face': 'Face and iris service',
+    'auth': 'Auth service',
 }
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(

@@ -112,9 +112,12 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 33)
+        self.assertEqual(len(gates()), 43)
         for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
-                       'blob-store', 'country-detector', 'media-router', 'otadexopt'):
+                       'blob-store', 'country-detector', 'media-router', 'otadexopt',
+                       'autofill', 'credential', 'app-search', 'app-hibernation',
+                       'location-time-zone-manager', 'graphicsstats', 'biometric',
+                       'fingerprint', 'face', 'auth'):
             self.assertIn('cf-api-' + suffix, gates())
         feature = 'cf-api-game-manager'
         self.assertFalse(gates()[feature]['retain'])
@@ -628,7 +631,7 @@ class HttpTests(unittest.TestCase):
     def test_index_and_features_and_export(self):
         status, body = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Round 22", body)
+        self.assertIn(b"Round 23", body)
         self.assertIn(b"Zygote preload denylist", body)
         self.assertIn(b"/api/preload", body)
         self.assertIn(b"SystemServer API Gates", body)
