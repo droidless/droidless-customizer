@@ -112,7 +112,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 53)
+        self.assertEqual(len(gates()), 61)
         for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
                        'blob-store', 'country-detector', 'media-router', 'otadexopt',
                        'autofill', 'credential', 'app-search', 'app-hibernation',
@@ -160,6 +160,31 @@ class CustomizerTests(unittest.TestCase):
         app.apply(request)
         self.assertEqual(path.read_text(), original.replace('virtualdevice\">false',
                                                            'virtualdevice\">true'))
+        app.apply([{'id': feature, 'keep': False}])
+        self.assertEqual(path.read_text(), original)
+
+    def test_round25_api_gates_exposed_and_roundtrip(self):
+        keys = ('powerstats', 'remote_provisioning', 'search', 'dock_observer',
+                'midi', 'grammatical_inflection', 'attestation_verification',
+                'restrictions')
+        path = self.root / 'config.xml'
+        original = '<resources>\n' + ''.join(
+            f'  <bool name="config_droidless_enable_{key}">false</bool>\n' for key in keys
+        ) + '</resources>\n'
+        path.write_text(original)
+        app = server.Customizer(dict(self.paths, gates=path), self.root)
+        gates = {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
+        for suffix in ('powerstats', 'remote-provisioning', 'search', 'dock-observer',
+                       'midi', 'grammatical-inflection', 'attestation-verification',
+                       'restrictions'):
+            self.assertIn('cf-api-' + suffix, gates)
+        feature = 'cf-api-search'
+        request = [{'id': feature, 'keep': True}]
+        self.assertIn('config_droidless_enable_search', str(app.preview(request)['diff']))
+        self.assertEqual(path.read_text(), original)
+        app.apply(request)
+        self.assertEqual(path.read_text(), original.replace('search\">false',
+                                                           'search\">true'))
         app.apply([{'id': feature, 'keep': False}])
         self.assertEqual(path.read_text(), original)
 

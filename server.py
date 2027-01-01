@@ -688,6 +688,14 @@ GATES = {
     'people': 'People manager',
     'system_update': 'System update',
     'virtualdevice': 'Virtual device manager',
+    'powerstats': 'Power stats',
+    'remote_provisioning': 'Remote key provisioning',
+    'search': 'Search manager',
+    'dock_observer': 'Dock observer',
+    'midi': 'MIDI manager',
+    'grammatical_inflection': 'Grammatical inflection',
+    'attestation_verification': 'Attestation verification',
+    'restrictions': 'Restrictions manager',
 }
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(
