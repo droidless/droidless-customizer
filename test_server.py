@@ -81,6 +81,21 @@ class CustomizerTests(unittest.TestCase):
         defaults.write_text('<resources>')
         self.assertFalse(profile()['cf-default-ui'])
 
+    def test_cf_data_loader_is_boot_critical(self):
+        gates = self.root / 'config.xml'
+        before = ('<resources><bool name="config_droidless_enable_data_loader">'
+                  'true</bool></resources>')
+        gates.write_text(before)
+        app = server.Customizer(dict(self.paths, gates=gates), self.root)
+        ident = 'cf-api-data-loader'
+        item = next(f for f in app.features() if f['id'] == ident)
+        self.assertEqual(item['safety'], 'Boot-critical')
+        self.assertTrue(item['retain'])
+        self.assertIn('IncrementalService', item['description'])
+        with self.assertRaises(server.ValidationError):
+            app.apply([dict(id=ident, keep=False)])
+        self.assertEqual(gates.read_text(), before)
+
     def test_round28_hardening_roundtrip(self):
         gates = self.root / 'config.xml'
         product = self.root / 'product.mk'

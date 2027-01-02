@@ -722,7 +722,7 @@ GATES = {
     'device_storage_dump': 'Device storage diagnostics',
     'camera_proxy': 'Camera proxy',
     'security_state': 'Security version inventory API',
-    'data_loader': 'Streaming package data loaders',
+    'data_loader': 'Package data loader (required at boot)',
     'stats_bootstrap': 'Stats bootstrap atom submission',
     'soundtrigger_middleware': 'Sound trigger middleware',
     'font_update': 'Font update API',
@@ -731,8 +731,13 @@ GATES = {
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(
     _feat(identifier, GATES[key.removeprefix(GATE_PREFIX)],
-          f'{key} in {GATE_PATH}. Enable at build time; does not install optional APEX payloads.',
-          'SystemServer API Gates', 'Optional')
+          (f'{key} in {GATE_PATH}. Native IncrementalService requires this service '
+           'before PackageManager starts. Disabling it prevents boot.'
+           if identifier == 'cf-api-data-loader' else
+           f'{key} in {GATE_PATH}. Enable at build time; does not install optional APEX payloads.'),
+          'SystemServer API Gates',
+          'Boot-critical' if identifier == 'cf-api-data-loader' else 'Optional',
+          fixed=identifier == 'cf-api-data-loader')
     for identifier, key in GATE_IDS.items()
 )
 
@@ -1138,7 +1143,8 @@ class Customizer:
             control = bool(keep) if keep is not None else bool(checked)
             if current[identifier]["fixed"] and control != current[identifier]["retain"]:
                 raise ValidationError(f"read-only firmware setting: {identifier}")
-            if feature["safety"] == "Boot-critical" and not control:
+            if (feature["safety"] == "Boot-critical"
+                    and not current[identifier].get("unavailable") and not control):
                 raise ValidationError(f"boot-critical feature cannot be removed: {identifier}")
             entry = {"id": identifier, "checked": bool(checked)}
             if keep is not None:
