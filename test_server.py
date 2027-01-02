@@ -81,6 +81,48 @@ class CustomizerTests(unittest.TestCase):
         defaults.write_text('<resources>')
         self.assertFalse(profile()['cf-default-ui'])
 
+    def test_round27_policy_roundtrip(self):
+        gates = self.root / 'config.xml'
+        defaults = self.root / 'defaults.xml'
+        keys = ('network_time_update', 'vcn', 'lights', 'external_vibrator', 'cpu_monitor', 'runtime_diagnostics', 'update_lock', 'hardware_properties', 'dbinfo', 'cacheinfo', 'media_resource_monitor')
+        before = '<resources><bool name="config_droidless_disallow_cleartext_by_default">true</bool>'
+        before += ''.join(f'<bool name="config_droidless_enable_{k}">false</bool>' for k in keys)
+        gates.write_text(before + '</resources>')
+        original = ('<resources><bool name="def_lock_screen_allow_private_notifications">false</bool>'
+                    '<string-array name="droidless_global_defaults">'
+                    '<item>send_action_app_error=0</item><item>upload_log_pref=0</item>'
+                    '<item>package_verifier_enable=0</item><item>adb_wifi_enabled=0</item>'
+                    '<!-- <item>adb_wifi_enabled=1</item> --></string-array>'
+                    '<string-array name="droidless_system_defaults">'
+                    '<item>show_password=0</item></string-array></resources>')
+        defaults.write_text(original)
+        app = server.Customizer(dict(self.paths, gates=gates, defaults=defaults), self.root)
+        ids = ['cf-api-' + k.replace('_', '-') for k in keys] + [
+            'cf-private-notifications', 'cf-show-password', 'cf-app-error', 'cf-upload-log',
+            'cf-package-verifier', 'cf-adb-wifi']
+        changes = [{'id': key, 'keep': True} for key in ids]
+        changes.append({'id': 'cf-deny-cleartext', 'keep': False})
+        def states():
+            return {f['id']: f['retain'] for f in app.features() if not f['fixed']}
+        self.assertTrue(set(ids).issubset(states()))
+        self.assertTrue(states()['cf-deny-cleartext'])
+        self.assertTrue(all(not states()[i] for i in ids))
+        self.assertIn('adb_wifi_enabled=1', str(app.preview(changes)['diff']))
+        self.assertEqual(defaults.read_text(), original)
+        app.apply(changes)
+        self.assertTrue(all(states()[i] for i in ids))
+        self.assertFalse(states()['cf-deny-cleartext'])
+        self.assertIn('<item>show_password=1</item>', defaults.read_text())
+        app.apply([dict(item, keep=not item['keep']) for item in changes])
+        self.assertEqual(defaults.read_text(), original)
+        self.assertEqual(gates.read_text(), before + '</resources>')
+        for invalid in ['<item>show_password=2</item>',
+                        '<item>show_password=0</item><item>show_password=1</item>']:
+            defaults.write_text(original.replace('<item>show_password=0</item>', invalid))
+            self.assertNotIn('cf-show-password', states())
+            with self.assertRaises(server.ValidationError):
+                app.apply([{'id': 'cf-show-password', 'keep': True}])
+
     def test_round21_api_gates_and_ambient_context_roundtrip(self):
         keys = ('music_recognition', 'content_capture', 'content_suggestions', 'search_ui',
                 'smartspace', 'contextual_search', 'wallpaper_effects_generation',
@@ -112,7 +154,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 64)
+        self.assertEqual(len(gates()), 75)
         for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
                        'blob-store', 'country-detector', 'media-router', 'otadexopt',
                        'autofill', 'credential', 'app-search', 'app-hibernation',
@@ -681,7 +723,7 @@ class HttpTests(unittest.TestCase):
     def test_index_and_features_and_export(self):
         status, body = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Round 23", body)
+        self.assertIn(b"Round 27", body)
         self.assertIn(b"Zygote preload denylist", body)
         self.assertIn(b"/api/preload", body)
         self.assertIn(b"SystemServer API Gates", body)

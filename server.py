@@ -649,6 +649,17 @@ GATES = {
     'network_score': 'Network score service',
     'crossprofileapps': 'Cross-profile apps service',
     'logcat': 'Logcat manager service',
+    'network_time_update': 'Network time updates (NTP)',
+    'vcn': 'Virtual carrier networks',
+    'lights': 'Public lights API (local display lights stay active)',
+    'external_vibrator': 'External vibrator bridge',
+    'cpu_monitor': 'Debug CPU monitor',
+    'runtime_diagnostics': 'Runtime diagnostics',
+    'update_lock': 'System update locks',
+    'hardware_properties': 'Hardware properties queries',
+    'dbinfo': 'Database diagnostics (dbinfo)',
+    'cacheinfo': 'Cache diagnostics (cacheinfo)',
+    'media_resource_monitor': 'Media resource monitor',
     'bugreport': 'Bugreport capture service',
     'binary_transparency': 'Binary transparency service',
     'testharness': 'Test harness mode service',
@@ -709,7 +720,29 @@ CATALOG.extend(
 )
 
 
-def _gate_values(text, desired=None):
+GATE_IDS['cf-deny-cleartext'] = 'config_droidless_disallow_cleartext_by_default'
+DEFAULTS_PATH = ('device/droidless/overlay_cf/frameworks/base/packages/'
+                 'SettingsProvider/res/values/defaults.xml')
+PRIVACY = {
+    'cf-private-notifications': (None, 'def_lock_screen_allow_private_notifications',
+                                 'Private notification content on lock screen'),
+    'cf-show-password': ('system', 'show_password', 'Briefly show password characters'),
+    'cf-app-error': ('global', 'send_action_app_error', 'Send app error reports'),
+    'cf-upload-log': ('global', 'upload_log_pref', 'Log upload preference'),
+    'cf-package-verifier': ('global', 'package_verifier_enable', 'Package verifier preference'),
+    'cf-adb-wifi': ('global', 'adb_wifi_enabled', 'Wireless debugging preference (not host ADB)'),
+}
+CATALOG.append(_feat('cf-deny-cleartext', 'Deny cleartext by default',
+                     f'Implicit third-party HTTP policy in {GATE_PATH}. Preserves loopback and '
+                     'explicit app choices. Requires a rebuild.', 'Privacy & Security', 'Optional'))
+CATALOG.extend(
+    _feat(identifier, label, f'{key} in {DEFAULTS_PATH}. Seeds new settings databases only; '
+          'does not change existing guest settings.', 'Privacy & Security', 'Optional')
+    for identifier, (_, key, label) in PRIVACY.items()
+)
+
+
+def _gate_values(text, desired=None, *, privacy=False):
     # Preserve comments, spacing and unrelated resources. Only edit a unique literal
     # whose source span matches a direct, active XML child.
     try:
@@ -720,7 +753,9 @@ def _gate_values(text, desired=None):
     edits = []
     if root is not None and root.tag == 'resources':
         masked = re.sub(r'<!--.*?-->|<!\[CDATA\[.*?\]\]>', lambda m: ' ' * len(m[0]), text, flags=re.S)
-        for identifier, key in GATE_IDS.items():
+        keys = ({i: k for i, (table, k, _) in PRIVACY.items() if table is None}
+                if privacy else GATE_IDS)
+        for identifier, key in keys.items():
             nodes = root.findall(f"bool[@name='{key}']")
             if len(nodes) != 1 or len(nodes[0]):
                 continue
@@ -731,6 +766,24 @@ def _gate_values(text, desired=None):
             states[identifier] = matches[0][2] == 'true'
             if desired is not None and identifier in desired:
                 edits.append((*matches[0].span(2), str(desired[identifier]).lower()))
+        if privacy:
+            for identifier, (table, key, _) in PRIVACY.items():
+                if table is None:
+                    continue
+                arrays = root.findall(f"string-array[@name='droidless_{table}_defaults']")
+                if len(arrays) != 1:
+                    continue
+                nodes = [item for item in arrays[0].findall('item')
+                         if (item.text or '').partition('=')[0].strip() == key]
+                if len(nodes) != 1 or len(nodes[0]):
+                    continue
+                pattern = rf'<item>\s*{re.escape(key)}=([01])\s*</item>'
+                matches = list(re.finditer(pattern, masked))
+                if len(matches) != 1 or (nodes[0].text or '').strip() != key + '=' + matches[0][1]:
+                    continue
+                states[identifier] = matches[0][1] == '1'
+                if desired is not None and identifier in desired:
+                    edits.append((*matches[0].span(1), str(int(desired[identifier]))))
     if desired is None:
         return states
     if desired.keys() - states.keys():
@@ -943,6 +996,7 @@ class Customizer:
             xml_values = self._current_xml_values()
             gates = _gate_values(self._read("gates"))
             defaults = self._phone_defaults(gates)
+            gates.update(_gate_values(self._read("defaults"), privacy=True))
             apex_state = {}
             for key in APEXES:
                 try:
@@ -953,7 +1007,7 @@ class Customizer:
             for feature in CATALOG:
                 identifier = feature["id"]
                 unavailable = identifier in APEX_IDS and identifier not in apex_state
-                if identifier in GATE_IDS:
+                if identifier in GATE_IDS or identifier in PRIVACY:
                     unavailable = identifier not in gates
                     keep = gates.get(identifier, False)
                 elif identifier in APEX_IDS:
@@ -1148,6 +1202,12 @@ class Customizer:
                 actual['gates'] = self._read('gates')
                 generated['gates'] = _gate_values(actual['gates'], gate_changes)
                 names['gates'] = GATE_PATH
+            privacy_changes = {f['id']: desired[f['id']] for f in current
+                               if f['id'] in PRIVACY and f['retain'] != desired[f['id']]}
+            if privacy_changes:
+                actual['defaults'] = self._read('defaults')
+                generated['defaults'] = _gate_values(actual['defaults'], privacy_changes, privacy=True)
+                names['defaults'] = DEFAULTS_PATH
             for key, (module, _, mapping, _) in APEXES.items():
                 if not any(f["id"] in mapping and f["retain"] != desired[f["id"]] for f in current):
                     continue
@@ -1227,6 +1287,8 @@ class Customizer:
             }
             if "gates" in self.paths:
                 configs[GATE_PATH] = self._read("gates")
+            if "defaults" in self.paths:
+                configs[DEFAULTS_PATH] = self._read("defaults")
             selections = []
             path = self.paths.get("selections")
             if path and path.exists():
@@ -1360,7 +1422,7 @@ def main():
         "gates": source / GATE_PATH,
         "preload_policy": source / "device/droidless/etc/droidless-preload-denylist.txt",
         "preload_classes": source / "frameworks/base/config/preloaded-classes",
-        "defaults": source / "device/droidless/overlay_cf/frameworks/base/packages/SettingsProvider/res/values/defaults.xml",
+        "defaults": source / DEFAULTS_PATH,
         "product": source / "device/droidless/droidless_cf_x86_64_phone.mk",
         "services_odex": (root.parent / "out/aosp/target/product/vsoc_x86_64"
                           / "system/framework/oat/x86_64/services.odex"),
