@@ -81,6 +81,40 @@ class CustomizerTests(unittest.TestCase):
         defaults.write_text('<resources>')
         self.assertFalse(profile()['cf-default-ui'])
 
+    def test_round28_hardening_roundtrip(self):
+        gates = self.root / 'config.xml'
+        product = self.root / 'product.mk'
+        before = ('<resources><!-- untouched -->'
+                  '<bool name="config_droidless_auto_reboot_enabled">true</bool>'
+                  '<bool name="config_droidless_enable_pinner">false</bool>'
+                  '<integer name="config_droidless_auto_reboot_timeout_ms">64800000</integer>'
+                  '</resources>')
+        makefile = ('# untouched\nSOONG_CONFIG_droidless_scudo_hardened := true\n'
+                    '    ro.droidless.harden_sysctls?=true \\\n')
+        gates.write_text(before)
+        product.write_text(makefile)
+        app = server.Customizer(dict(self.paths, gates=gates, product=product), self.root)
+        ids = ('cf-scudo-hardening', 'cf-kernel-hardening', 'cf-auto-reboot', 'cf-api-pinner')
+        features = {f['id']: f for f in app.features()}
+        self.assertEqual([features[i]['retain'] for i in ids], [True, True, True, False])
+        self.assertEqual(features['cf-auto-reboot']['timeout_ms'], 64800000)
+        changes = [dict(id=i, keep=False) for i in ids[:2]]
+        changes += [dict(id=ids[2], keep=True, timeout_ms=3600000), dict(id=ids[3], keep=True)]
+        app.preview(changes)
+        self.assertEqual(gates.read_text(), before)
+        self.assertEqual(product.read_text(), makefile)
+        app.apply(changes)
+        self.assertIn('>3600000</integer>', gates.read_text())
+        self.assertIn('scudo_hardened := false', product.read_text())
+        self.assertIn('harden_sysctls?=false', product.read_text())
+        for value in (-1, 1, 604800001, True, '60000'):
+            with self.assertRaises(server.ValidationError):
+                app.apply([dict(id=ids[2], keep=True, timeout_ms=value)])
+        app.apply([dict(id=i, keep=True) for i in ids[:2]]
+                  + [dict(id=ids[2], keep=True, timeout_ms=64800000), dict(id=ids[3], keep=False)])
+        self.assertEqual(gates.read_text(), before)
+        self.assertEqual(product.read_text(), makefile)
+
     def test_round27_policy_roundtrip(self):
         gates = self.root / 'config.xml'
         defaults = self.root / 'defaults.xml'
@@ -154,7 +188,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 79)
+        self.assertEqual(set(gates()), {'cf-api-' + k.replace('_', '-') for k in server.GATES})
         for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
                        'blob-store', 'country-detector', 'media-router', 'otadexopt',
                        'autofill', 'credential', 'app-search', 'app-hibernation',

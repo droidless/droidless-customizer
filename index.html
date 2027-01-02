@@ -263,6 +263,7 @@
           <div class="feature-body">
             <label class="feature-name" for="cb-${esc(f.id)}">${esc(f.name)}</label><span class="feature-id">${esc(f.id)}</span>
             <p class="feature-desc" id="desc-${esc(f.id)}">${esc(f.description)}${esc(pkgNote)}</p>
+            ${Number.isInteger(f.timeout_ms) ? `<label>Build timeout (ms) <input type="number" id="auto-reboot-timeout" min="0" max="604800000" step="1" value="${f.timeout_ms}"></label>` : ""}
           </div>
           <div class="badges"><span class="badge ${badge}">${esc(f.safety)}</span><span class="badge">${f.safety === "Boot-critical" ? "Locked Keep" : labelFor(f)}</span></div>
         </div>`;
@@ -349,6 +350,7 @@
         packages: f.packages,
         checked: f.checked,
         keep: f.safety === "Boot-critical" ? true : Boolean(f.checked),
+        ...(Number.isInteger(f.timeout_ms) ? {timeout_ms: f.timeout_ms} : {}),
       }));
       const response = await fetch("/api/apply", {
         method: "POST",
@@ -427,6 +429,17 @@
   });
   $("features").addEventListener("change", (event) => {
     const input = event.target;
+    if (input?.id === "auto-reboot-timeout") {
+      const feature = state.features.find((f) => f.id === "cf-auto-reboot");
+      const value = input.valueAsNumber;
+      if (!Number.isInteger(value) || (value !== 0 && (value < 60000 || value > 604800000))) {
+        input.value = feature.timeout_ms;
+        showError(new Error("Auto-reboot timeout must be 0 or 60000–604800000 ms"));
+      } else {
+        feature.timeout_ms = value;
+      }
+      return;
+    }
     if (!input || input.type !== "checkbox") return;
     const row = input.closest(".feature");
     const feature = state.features.find((f) => f.id === row.dataset.id);

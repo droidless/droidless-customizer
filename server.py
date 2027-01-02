@@ -714,6 +714,19 @@ GATES = {
     'grammatical_inflection': 'Grammatical inflection',
     'attestation_verification': 'Attestation verification',
     'restrictions': 'Restrictions manager',
+    'reboot_readiness': 'OTA reboot-readiness tracking',
+    'altitude': 'Altitude conversion service',
+    'pinner': 'Native and app file pinning',
+    'app_binding_dump': 'App binding diagnostics',
+    'emergency_affordance_dump': 'Emergency affordance diagnostics',
+    'device_storage_dump': 'Device storage diagnostics',
+    'camera_proxy': 'Camera proxy',
+    'security_state': 'Security version inventory API',
+    'data_loader': 'Streaming package data loaders',
+    'stats_bootstrap': 'Stats bootstrap atom submission',
+    'soundtrigger_middleware': 'Sound trigger middleware',
+    'font_update': 'Font update API',
+    'vibrator_control': 'External vibrator parameter control',
 }
 GATE_IDS = {'cf-api-' + key.replace('_', '-'): GATE_PREFIX + key for key in GATES}
 CATALOG.extend(
@@ -725,6 +738,58 @@ CATALOG.extend(
 
 
 GATE_IDS['cf-deny-cleartext'] = 'config_droidless_disallow_cleartext_by_default'
+GATE_IDS['cf-auto-reboot'] = 'config_droidless_auto_reboot_enabled'
+GATE_IDS['cf-native-debugging-hardening'] = 'config_droidless_restrict_native_debugging'
+PRODUCT_PATH = 'device/droidless/droidless_cf_x86_64_phone.mk'
+PRODUCT_TOGGLES = {
+    'cf-kernel-hardening': r'^[ \t]*ro\.droidless\.harden_sysctls\?=(true|false)(?=[ \t]*(?:\\|$))',
+    'cf-scudo-hardening': r'^SOONG_CONFIG_droidless_scudo_hardened[ \t]*:=[ \t]*(true|false)[ \t]*$',
+}
+TIMEOUT_KEY = 'config_droidless_auto_reboot_timeout_ms'
+CATALOG.extend([
+    _feat('cf-auto-reboot', 'Lockscreen auto-reboot',
+          'Reboot after a continuous lock interval; use 0 to disable. Build default only.',
+          'Privacy & Security', 'Optional'),
+    _feat('cf-native-debugging-hardening', 'Restrict app native debugging',
+          'Disable native debug launch options without changing ADB connectivity.',
+          'Privacy & Security', 'Optional'),
+    _feat('cf-kernel-hardening', 'Cuttlefish kernel sysctl profile',
+          'Restrict perf, dmesg, pointer exposure and insecure IP options at boot.',
+          'Privacy & Security', 'Optional'),
+    _feat('cf-scudo-hardening', 'Scudo heap hardening',
+          'Scrub on free, check allocation/deallocation types, and release pages sooner.',
+          'Privacy & Security', 'Optional'),
+])
+
+
+def _unique_literal(text, pattern):
+    matches = list(re.finditer(pattern, text, re.MULTILINE))
+    return matches[0] if len(matches) == 1 else None
+
+
+def _timeout_literal(text):
+    masked = re.sub(r'<!--.*?-->|<!\[CDATA\[.*?\]\]>',
+                    lambda m: ' ' * len(m[0]), text, flags=re.S)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    nodes = root.findall(f"integer[@name='{TIMEOUT_KEY}']")
+    if root.tag != 'resources' or len(nodes) != 1 or len(nodes[0]):
+        return None
+    match = _unique_literal(masked, rf'<integer name="{TIMEOUT_KEY}">\s*(0|[1-9][0-9]{{0,8}})\s*</integer>')
+    if not match or match[1] != (nodes[0].text or '').strip():
+        return None
+    return match if _valid_timeout(int(match[1])) else None
+
+
+def _valid_timeout(value):
+    return type(value) is int and (value == 0 or 60000 <= value <= 604800000)
+
+
+def _set_literal(text, match, value):
+    return text[:match.start(1)] + value + text[match.end(1):]
+
 DEFAULTS_PATH = ('device/droidless/overlay_cf/frameworks/base/packages/'
                  'SettingsProvider/res/values/defaults.xml')
 PRIVACY = {
@@ -998,7 +1063,14 @@ class Customizer:
             denied = self._denied_packages(self._read("denylist"))
             props = self._prop_values(self._read("props"))
             xml_values = self._current_xml_values()
-            gates = _gate_values(self._read("gates"))
+            gate_text = self._read("gates")
+            gates = _gate_values(gate_text)
+            timeout = _timeout_literal(gate_text)
+            product = self._read('product')
+            for identifier, pattern in PRODUCT_TOGGLES.items():
+                match = _unique_literal(product, pattern)
+                if match:
+                    gates[identifier] = match[1] == 'true'
             defaults = self._phone_defaults(gates)
             gates.update(_gate_values(self._read("defaults"), privacy=True))
             apex_state = {}
@@ -1011,7 +1083,7 @@ class Customizer:
             for feature in CATALOG:
                 identifier = feature["id"]
                 unavailable = identifier in APEX_IDS and identifier not in apex_state
-                if identifier in GATE_IDS or identifier in PRIVACY:
+                if identifier in GATE_IDS or identifier in PRIVACY or identifier in PRODUCT_TOGGLES:
                     unavailable = identifier not in gates
                     keep = gates.get(identifier, False)
                 elif identifier in APEX_IDS:
@@ -1032,6 +1104,8 @@ class Customizer:
                     "retain": keep,
                     "fixed": feature["_fixed"] or unavailable,
                     "unavailable": unavailable,
+                    **({'timeout_ms': int(timeout[1]) if timeout else None}
+                       if identifier == 'cf-auto-reboot' and timeout else {}),
                 })
             return result
 
@@ -1069,6 +1143,11 @@ class Customizer:
             entry = {"id": identifier, "checked": bool(checked)}
             if keep is not None:
                 entry["keep"] = bool(keep)
+            if 'timeout_ms' in item:
+                if (identifier != 'cf-auto-reboot' or current[identifier].get('timeout_ms') is None
+                        or not _valid_timeout(item['timeout_ms'])):
+                    raise ValidationError('Auto-reboot timeout must be 0 or 60000–604800000 ms')
+                entry['timeout_ms'] = item['timeout_ms']
             normalized.append(entry)
         for identifier, item in current.items():
             if identifier in seen:
@@ -1206,6 +1285,26 @@ class Customizer:
                 actual['gates'] = self._read('gates')
                 generated['gates'] = _gate_values(actual['gates'], gate_changes)
                 names['gates'] = GATE_PATH
+            timeout_ms = next((f['timeout_ms'] for f in normalized if 'timeout_ms' in f), None)
+            if timeout_ms is not None:
+                actual.setdefault('gates', self._read('gates'))
+                gate_text = generated.get('gates', actual['gates'])
+                match = _timeout_literal(gate_text)
+                if not match:
+                    raise ValidationError('Missing or ambiguous auto-reboot timeout')
+                generated['gates'] = _set_literal(gate_text, match, str(timeout_ms))
+                names['gates'] = GATE_PATH
+            for f in current:
+                identifier = f['id']
+                if identifier not in PRODUCT_TOGGLES or f['retain'] == desired[identifier]:
+                    continue
+                actual.setdefault('product', self._read('product'))
+                product = generated.get('product', actual['product'])
+                match = _unique_literal(product, PRODUCT_TOGGLES[identifier])
+                if not match:
+                    raise ValidationError(f'Missing or ambiguous product option: {identifier}')
+                generated['product'] = _set_literal(product, match, str(desired[identifier]).lower())
+                names['product'] = PRODUCT_PATH
             privacy_changes = {f['id']: desired[f['id']] for f in current
                                if f['id'] in PRIVACY and f['retain'] != desired[f['id']]}
             if privacy_changes:
@@ -1293,6 +1392,8 @@ class Customizer:
                 configs[GATE_PATH] = self._read("gates")
             if "defaults" in self.paths:
                 configs[DEFAULTS_PATH] = self._read("defaults")
+            if "product" in self.paths:
+                configs[PRODUCT_PATH] = self._read("product")
             selections = []
             path = self.paths.get("selections")
             if path and path.exists():
@@ -1427,7 +1528,7 @@ def main():
         "preload_policy": source / "device/droidless/etc/droidless-preload-denylist.txt",
         "preload_classes": source / "frameworks/base/config/preloaded-classes",
         "defaults": source / DEFAULTS_PATH,
-        "product": source / "device/droidless/droidless_cf_x86_64_phone.mk",
+        "product": source / PRODUCT_PATH,
         "services_odex": (root.parent / "out/aosp/target/product/vsoc_x86_64"
                           / "system/framework/oat/x86_64/services.odex"),
         "sync": source / "device/droidless/overlay_cf/frameworks/base/core/res/res/values/droidless_sync.xml",
