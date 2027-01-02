@@ -84,7 +84,7 @@ class CustomizerTests(unittest.TestCase):
     def test_round27_policy_roundtrip(self):
         gates = self.root / 'config.xml'
         defaults = self.root / 'defaults.xml'
-        keys = ('network_time_update', 'vcn', 'lights', 'external_vibrator', 'cpu_monitor', 'runtime_diagnostics', 'update_lock', 'hardware_properties', 'dbinfo', 'cacheinfo', 'media_resource_monitor')
+        keys = ('network_time_update', 'vcn', 'lights', 'external_vibrator', 'cpu_monitor', 'runtime_diagnostics', 'update_lock', 'hardware_properties', 'dbinfo', 'cacheinfo', 'media_resource_monitor', 'gfxinfo', 'cpuinfo', 'system_server_dumper', 'resources_dump')
         before = '<resources><bool name="config_droidless_disallow_cleartext_by_default">true</bool>'
         before += ''.join(f'<bool name="config_droidless_enable_{k}">false</bool>' for k in keys)
         gates.write_text(before + '</resources>')
@@ -154,7 +154,7 @@ class CustomizerTests(unittest.TestCase):
         app = server.Customizer(dict(self.paths, gates=path), self.root)
         def gates():
             return {f['id']: f for f in app.features() if f['id'].startswith('cf-api-')}
-        self.assertEqual(len(gates()), 75)
+        self.assertEqual(len(gates()), 79)
         for suffix in ('dreams', 'consumer-ir', 'companion-device', 'backup',
                        'blob-store', 'country-detector', 'media-router', 'otadexopt',
                        'autofill', 'credential', 'app-search', 'app-hibernation',
